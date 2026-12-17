@@ -2464,8 +2464,8 @@ void setSongPos(int16_t songPos, int16_t row, bool resetTick)
 	if (songPos > -1)
 	{
 		song.songPos = songPos;
-		if (song.songLength > 0 && song.songPos >= song.songLength)
-			song.songPos = song.songLength - 1;
+		if (song.songPos > 255)
+			song.songPos = 255;
 
 		song.pattNum = song.orders[song.songPos];
 		ASSERT(song.pattNum < MAX_PATTERNS);

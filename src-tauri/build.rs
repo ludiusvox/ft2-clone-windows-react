@@ -3,6 +3,8 @@ fn main() {
     println!("cargo:rerun-if-changed=../src/engine/ft2_api.h");
 
     println!("cargo:rustc-link-lib=SDL2");
+    #[cfg(target_os = "linux")]
+    println!("cargo:rustc-link-lib=asound");
 
     cc::Build::new()
         .file("../src/engine/ft2_api.c")

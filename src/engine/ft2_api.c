@@ -25,6 +25,13 @@ static inline void api_lock(void) {
 static inline void api_unlock(void) {
     LeaveCriticalSection(&engine_lock);
 }
+static inline bool api_trylock(void) {
+    if (!engine_lock_inited) {
+        InitializeCriticalSection(&engine_lock);
+        engine_lock_inited = true;
+    }
+    return TryEnterCriticalSection(&engine_lock) != 0;
+}
 #else
 #include <pthread.h>
 static pthread_mutex_t engine_lock;
@@ -44,6 +51,10 @@ static inline void api_lock(void) {
 }
 static inline void api_unlock(void) {
     pthread_mutex_unlock(&engine_lock);
+}
+static inline bool api_trylock(void) {
+    pthread_once(&engine_lock_once, init_engine_lock);
+    return pthread_mutex_trylock(&engine_lock) == 0;
 }
 #endif
 
@@ -93,6 +104,7 @@ void ft2_api_stop(void) {
 }
 
 void ft2_api_set_position(int songPos, int row) {
+    fprintf(stderr, "[C ENGINE] ft2_api_set_position: songPos=%d, row=%d\n", songPos, row);
     api_lock();
     setSongPos(songPos, row, RESET_SONG_TICK);
     api_unlock();
@@ -118,7 +130,7 @@ void ft2_api_get_sync_state(ft2_sync_state_t *outState) {
     outState->numOrders = song.songLength;
     outState->numPatterns = MAX_PATTERNS;
     outState->numInstruments = MAX_INST;
-    outState->isPlaying = songPlaying;
+    outState->isPlaying = songPlaying ? 1 : 0;
     outState->currentPattern = songPlaying ? song.curReplayerPattNum : ((song.songPos >= 0 && song.songPos < MAX_ORDERS) ? song.orders[song.songPos] : 0);
     outState->globalVolume = song.globalVolume;
     outState->repeatStart = song.songLoopStart;
@@ -200,7 +212,10 @@ void ft2_api_get_orders(uint8_t *outOrders, int maxOrders) {
 
 void ft2_api_render_interleaved(float *buffer, int numFrames) {
     if (!buffer || numFrames <= 0) return;
-    api_lock();
+    if (!api_trylock()) {
+        memset(buffer, 0, numFrames * 2 * sizeof(float));
+        return;
+    }
     ft2_audio_render_float(buffer, (uint32_t)numFrames);
     api_unlock();
 }
@@ -400,17 +415,32 @@ int ft2_api_get_global_volume(void) {
 
 void ft2_api_insert_order(int pos) {
     if (pos < 0 || pos >= 256) return;
+    fprintf(stderr, "[C ENGINE] ft2_api_insert_order: pos=%d\n", pos);
     api_lock();
+
+    uint8_t highestPatt = 0;
+    for (int i = 0; i < song.songLength; i++) {
+        if (song.orders[i] >= highestPatt) {
+            highestPatt = song.orders[i] + 1;
+        }
+    }
+
+    int insertPos = pos + 1;
+    if (insertPos >= 256) insertPos = 255;
+
     if (song.songLength < 256) song.songLength++;
-    for (int i = song.songLength - 1; i > pos; i--) {
+
+    for (int i = song.songLength - 1; i > insertPos; i--) {
         song.orders[i] = song.orders[i - 1];
     }
-    song.orders[pos] = 0;
+    song.orders[insertPos] = highestPatt;
+
     api_unlock();
 }
 
 void ft2_api_delete_order(int pos) {
     if (pos < 0 || pos >= song.songLength) return;
+    fprintf(stderr, "[C ENGINE] ft2_api_delete_order: pos=%d\n", pos);
     api_lock();
     for (int i = pos; i < song.songLength - 1; i++) {
         song.orders[i] = song.orders[i + 1];
@@ -423,8 +453,14 @@ void ft2_api_delete_order(int pos) {
 
 void ft2_api_set_order_pattern(int pos, uint8_t patt) {
     if (pos < 0 || pos >= 256) return;
+    fprintf(stderr, "[C ENGINE] ft2_api_set_order_pattern: pos=%d, patt=%d\n", pos, patt);
     api_lock();
     song.orders[pos] = patt;
+    if (song.songPos == pos) {
+        song.pattNum = patt;
+        song.curReplayerPattNum = patt;
+        song.currNumRows = patternNumRows[patt];
+    }
     api_unlock();
 }
 

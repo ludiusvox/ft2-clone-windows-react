@@ -37,15 +37,15 @@ export function SampleEditor({ selectedInstr, selectedSample }: Props) {
   const fetchSampleDataAndInfo = useCallback(async () => {
     try {
       const raw = await invoke<number[]>('get_sample_waveform', {
-        instNum: selectedInstr,
-        smpNum: selectedSample,
-        maxSamples: 4096,
+        inst_num: selectedInstr,
+        smp_num: selectedSample,
+        max_samples: 4096,
       });
       setSampleData(raw);
 
       const info = await invoke<SampleInfo>('get_sample_info', {
-        instNum: selectedInstr,
-        smpNum: selectedSample,
+        inst_num: selectedInstr,
+        smp_num: selectedSample,
       });
       setSampleInfo(info);
     } catch (err) {
@@ -259,11 +259,11 @@ export function SampleEditor({ selectedInstr, selectedSample }: Props) {
 
       try {
         await invoke('set_sample_loop', {
-          instNum: selectedInstr,
-          smpNum: 0,
-          loopType: currentLoopType,
-          loopStart: start,
-          loopLength: loopLen,
+          inst_num: selectedInstr,
+          smp_num: 0,
+          loop_type: currentLoopType,
+          loop_start: start,
+          loop_length: loopLen,
         });
         await fetchSampleDataAndInfo();
       } catch (err) {
@@ -279,11 +279,11 @@ export function SampleEditor({ selectedInstr, selectedSample }: Props) {
 
     try {
       await invoke('set_sample_loop', {
-        instNum: selectedInstr,
-        smpNum: 0,
-        loopType: newType,
-        loopStart,
-        loopLength,
+        inst_num: selectedInstr,
+        smp_num: 0,
+        loop_type: newType,
+        loop_start: loopStart,
+        loop_length: loopLength,
       });
       await fetchSampleDataAndInfo();
     } catch (err) {
@@ -292,7 +292,7 @@ export function SampleEditor({ selectedInstr, selectedSample }: Props) {
   };
 
   const handlePlaySample = () => {
-    invoke('trigger_note', { ch: 0, note: playNote, instNum: selectedInstr, vol: 64 });
+    invoke('trigger_note', { ch: 0, note: playNote, inst_num: selectedInstr, vol: 64 });
   };
 
   const handleStopSample = () => {

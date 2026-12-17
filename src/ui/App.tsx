@@ -36,6 +36,7 @@ export interface SyncState {
   global_volume: number;
   repeat_start: number;
   playback_time_seconds: number;
+  orders?: number[];
 }
 
 export type ViewMode = 'pattern' | 'sample' | 'disk' | 'instr' | 'config' | 'help' | 'about' | 'nibbles';
@@ -43,10 +44,11 @@ export type ViewMode = 'pattern' | 'sample' | 'disk' | 'instr' | 'config' | 'hel
 function App() {
   useHotkeys();
   const [viewMode, setViewMode] = useState<ViewMode>('pattern');
+  const [activePattern, setActivePattern] = useState<number>(0);
   const [syncState, setSyncState] = useState<SyncState>({
     song_pos: 0, pattern_row: 0, tick: 0, speed: 6, bpm: 125,
     num_channels: 8, num_orders: 1, num_patterns: 256, num_instruments: 128, is_playing: false, current_pattern: 0,
-    global_volume: 64, repeat_start: 0, playback_time_seconds: 0
+    global_volume: 64, repeat_start: 0, playback_time_seconds: 0, orders: []
   });
   const [moduleInfo, setModuleInfo] = useState<ModuleInfo | null>(null);
   const [selectedInstr, setSelectedInstr] = useState<number>(1);
@@ -68,6 +70,9 @@ function App() {
   useEffect(() => {
     const unlisten = listen<SyncState>('sync-state', (event) => {
       setSyncState(event.payload);
+      if (event.payload.is_playing) {
+        setActivePattern(event.payload.current_pattern);
+      }
     });
 
     return () => {
@@ -77,6 +82,10 @@ function App() {
 
   const handleModuleLoaded = (info: ModuleInfo) => {
     setModuleInfo(info);
+    const firstPatt = info.orders && info.orders.length > 0 ? info.orders[0] : 0;
+    setActivePattern(firstPatt);
+    setViewMode('pattern');
+    invoke('set_playback_position', { song_pos: 0, row: 0 }).catch(() => {});
   };
 
   return (
@@ -91,6 +100,7 @@ function App() {
         setSelectedInstr={setSelectedInstr}
         selectedSample={selectedSample}
         setSelectedSample={setSelectedSample}
+        onPatternChange={setActivePattern}
       />
 
       {/* Middle Scopes */}
@@ -100,7 +110,7 @@ function App() {
       {viewMode === 'pattern' && (
         <PatternGrid
           currentRow={syncState.pattern_row}
-          currentPattern={syncState.current_pattern}
+          currentPattern={syncState.is_playing ? syncState.current_pattern : activePattern}
           numChannels={syncState.num_channels}
           isPlaying={syncState.is_playing}
         />

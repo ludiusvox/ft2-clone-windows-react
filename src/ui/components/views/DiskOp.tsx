@@ -16,6 +16,7 @@ import {
   CornerLeftUp,
   Check,
   X,
+  Play,
 } from 'lucide-react';
 
 interface Props {
@@ -96,21 +97,27 @@ export function DiskOp({ onModuleLoaded }: Props) {
     setSelectedFile(entry);
   };
 
+  const handleLoadSelectedModule = async (fileToLoad?: FileEntry) => {
+    const target = fileToLoad || selectedFile;
+    if (!target || target.is_dir) return;
+
+    try {
+      setStatusMsg(`Loading module: ${target.name}...`);
+      console.log(`[UI LOG] handleLoadSelectedModule: path=${target.path}`);
+      const info = await invoke<ModuleInfo>('load_module_file', { path: target.path });
+      setStatusMsg(`Loaded module: ${info.name || target.name}`);
+      if (onModuleLoaded) onModuleLoaded(info);
+    } catch (err: any) {
+      console.error('[UI LOG] load_module_file failed:', err);
+      setStatusMsg(`Failed to load module: ${err}`);
+    }
+  };
+
   const handleEntryDoubleClick = async (entry: FileEntry) => {
     if (entry.is_dir) {
       loadDir(entry.path);
     } else {
-      const lower = entry.name.toLowerCase();
-      if (lower.endsWith('.xm') || lower.endsWith('.mod') || lower.endsWith('.s3m') || lower.endsWith('.it')) {
-        try {
-          setStatusMsg(`Loading module: ${entry.name}...`);
-          const info = await invoke<ModuleInfo>('load_module_file', { path: entry.path });
-          setStatusMsg(`Loaded module: ${info.name || entry.name}`);
-          if (onModuleLoaded) onModuleLoaded(info);
-        } catch (err: any) {
-          setStatusMsg(`Failed to load module: ${err}`);
-        }
-      }
+      await handleLoadSelectedModule(entry);
     }
   };
 
@@ -215,6 +222,14 @@ export function DiskOp({ onModuleLoaded }: Props) {
 
         {/* File Management Actions */}
         <div className="flex items-center gap-1">
+          <button
+            className="modern-btn !py-1 !px-3 flex items-center gap-1 text-white font-bold bg-accent/80 hover:bg-accent disabled:opacity-40 shadow-sm"
+            onClick={() => handleLoadSelectedModule()}
+            disabled={!selectedFile || selectedFile.is_dir}
+            title="Load Selected Module File"
+          >
+            <Play size={14} fill="currentColor" /> Load Module
+          </button>
           <button
             className="modern-btn !py-1 !px-2 flex items-center gap-1 text-accent"
             onClick={openMkdirModal}

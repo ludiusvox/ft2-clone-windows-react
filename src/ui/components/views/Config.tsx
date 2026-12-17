@@ -52,7 +52,7 @@ export function Config() {
 
   const handleInterpolationChange = (interp: InterpolationType) => {
     setAppConfig({ interpolation: interp });
-    invoke('set_interpolation', { interpolationType: INTERPOLATION_MAP[interp] }).catch(err => {
+    invoke('set_interpolation', { interpolation_type: INTERPOLATION_MAP[interp] }).catch(err => {
       console.warn('Failed to set interpolation:', err);
     });
   };

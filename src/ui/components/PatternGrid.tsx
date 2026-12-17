@@ -109,29 +109,14 @@ export function PatternGrid({ currentRow, currentPattern, numChannels: propNumCh
 
   const horizontalScrollRef = useRef<HTMLDivElement>(null);
 
-  // Keep currentRow centered in pattern view during playback / navigation
-  useEffect(() => {
-    const rowEl = document.getElementById(`pattern-row-${currentRow}`);
-    if (rowEl && scrollContainerRef.current) {
-      const container = scrollContainerRef.current;
-      const rowTop = rowEl.offsetTop;
-      const rowHeight = rowEl.offsetHeight || 24;
-      const containerHeight = container.clientHeight;
-      container.scrollTop = rowTop - containerHeight / 2 + rowHeight / 2;
-    } else if (scrollContainerRef.current) {
-      const rowHeight = 24; // h-6 is 24px
-      const containerHeight = scrollContainerRef.current.clientHeight;
-      const targetScroll = currentRow * rowHeight - containerHeight / 2 + rowHeight / 2;
-      scrollContainerRef.current.scrollTop = Math.max(0, targetScroll);
-    }
-  }, [currentRow]);
-
   // Editor State
   const [cursor, setCursor] = useState<CellCoord>({ row: 0, ch: 0, col: 0 });
   const [selStart, setSelStart] = useState<CellCoord | null>(null);
   const [selEnd, setSelEnd] = useState<CellCoord | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
+
+  const effectiveRow = isPlaying ? currentRow : cursor.row;
 
   // Sync cursor to currentRow when playing
   useEffect(() => {
@@ -140,20 +125,26 @@ export function PatternGrid({ currentRow, currentPattern, numChannels: propNumCh
     }
   }, [currentRow, isPlaying]);
 
-  // Auto-scroll vertically when cursor.row moves off-screen
+  // Keep effectiveRow visible in pattern view (centered during playback, or scrolled when cursor moves)
   useEffect(() => {
     if (!scrollContainerRef.current) return;
     const container = scrollContainerRef.current;
-    const rowHeight = 24; // h-6 is 24px
-    const targetTop = cursor.row * rowHeight;
-    const targetBottom = targetTop + rowHeight;
-
-    if (targetTop < container.scrollTop) {
-      container.scrollTop = targetTop;
-    } else if (targetBottom > container.scrollTop + container.clientHeight) {
-      container.scrollTop = targetBottom - container.clientHeight;
+    const rowEl = document.getElementById(`pattern-row-${effectiveRow}`);
+    if (rowEl) {
+      const targetTop = rowEl.offsetTop;
+      const containerHeight = container.clientHeight;
+      if (isPlaying) {
+        container.scrollTop = targetTop - containerHeight / 2 + 12;
+      } else {
+        const targetBottom = targetTop + 24;
+        if (targetTop < container.scrollTop) {
+          container.scrollTop = targetTop;
+        } else if (targetBottom > container.scrollTop + containerHeight) {
+          container.scrollTop = targetBottom - containerHeight;
+        }
+      }
     }
-  }, [cursor.row]);
+  }, [effectiveRow, isPlaying]);
 
   useEffect(() => {
     setCursor(c => ({ ...c, ch: Math.min(c.ch, totalChannelsCount - 1) }));
@@ -447,10 +438,10 @@ export function PatternGrid({ currentRow, currentPattern, numChannels: propNumCh
 
   return (
     <div className="flex-1 flex flex-col bg-bg overflow-hidden p-3 gap-2 relative" onContextMenu={handleContextMenu}>
-      {/* Top Channel Bank Navigation Bar */}
+      {/* Top Channel Bank & Status Navigation Bar */}
       <div className="flex items-center justify-between bg-panel border border-border px-2 py-1 rounded text-xs select-none">
         <div className="flex items-center gap-1">
-          <span className="text-textDim font-bold text-[10px] uppercase tracking-wider mr-1">Channel Bank:</span>
+          <span className="text-textDim font-bold text-[10px] uppercase tracking-wider mr-1">Bank:</span>
           <button
             className="modern-btn text-[11px] !px-2 !py-0.5"
             onClick={() => scrollToChannel(0)}
@@ -481,6 +472,26 @@ export function PatternGrid({ currentRow, currentPattern, numChannels: propNumCh
           )}
         </div>
 
+        {/* Prominent Row, Pattern & Channel Status Indicator */}
+        <div className="flex items-center gap-2 font-mono text-[11px] bg-black border border-border px-2.5 py-0.5 rounded shadow-inner">
+          <span className="text-textDim">PAT <strong className="text-accent font-bold">{currentPattern.toString(16).toUpperCase().padStart(2, '0')}</strong></span>
+          <span className="text-border">|</span>
+          {isPlaying ? (
+            <span className="text-textDim flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse inline-block" title="Playing"></span>
+              PLAY ROW <strong className="text-white font-bold">{currentRow.toString().padStart(2, '0')}</strong>
+              <span className="text-textDim text-[10px]">({currentRow.toString(16).toUpperCase().padStart(2, '0')}h/{patternNumRows.toString(16).toUpperCase().padStart(2, '0')}h)</span>
+            </span>
+          ) : (
+            <span className="text-textDim">
+              EDIT ROW <strong className="text-white font-bold">{cursor.row.toString().padStart(2, '0')}</strong>
+              <span className="text-textDim text-[10px]">({cursor.row.toString(16).toUpperCase().padStart(2, '0')}h/{patternNumRows.toString(16).toUpperCase().padStart(2, '0')}h)</span>
+            </span>
+          )}
+          <span className="text-border">|</span>
+          <span className="text-textDim">EDIT CH <strong className="text-note font-bold">{(cursor.ch + 1).toString().padStart(2, '0')}</strong></span>
+        </div>
+
         <div className="flex items-center gap-1 font-mono text-[11px]">
           <button
             className="modern-btn !p-1 flex items-center gap-0.5"
@@ -496,7 +507,6 @@ export function PatternGrid({ currentRow, currentPattern, numChannels: propNumCh
           >
             Next 8 <ChevronRight size={12} />
           </button>
-          <span className="text-textDim ml-2">Total Channels: <strong className="text-accent">{totalChannelsCount}</strong></span>
         </div>
       </div>
 
@@ -521,7 +531,9 @@ export function PatternGrid({ currentRow, currentPattern, numChannels: propNumCh
         <div ref={horizontalScrollRef} className="flex-1 min-h-0 flex flex-col overflow-x-auto">
           {/* Grid Header */}
           <div className="flex bg-panel border-b border-border h-8 items-center text-xs font-bold text-textDim uppercase tracking-wider min-w-max shrink-0">
-            <div className="w-12 text-center border-r border-border shrink-0">Row</div>
+            <div className="sticky left-0 z-20 w-12 text-center border-r border-border shrink-0 bg-panel text-white font-bold shadow-md">
+              Row
+            </div>
             {channels.map(ch => (
               <div key={ch} className={`${channelWidthClass} shrink-0 text-center border-r border-border last:border-0`}>
                 {config.channelNumbering ? `Channel ${ch + 1}` : `Ch ${ch + 1}`}
@@ -538,7 +550,7 @@ export function PatternGrid({ currentRow, currentPattern, numChannels: propNumCh
               const displayRow = config.hexLineNumbers
                 ? row.toString(16).toUpperCase().padStart(2, '0')
                 : row.toString(10).padStart(2, '0');
-              const isHighlighted = row === currentRow;
+              const isHighlighted = row === effectiveRow;
               const isBeat = row % 4 === 0;
               const isMeasure = row % 16 === 0;
 
@@ -553,7 +565,7 @@ export function PatternGrid({ currentRow, currentPattern, numChannels: propNumCh
                   id={`pattern-row-${row}`}
                   className={`flex h-6 items-center ${bgClass} ${isMeasure && !isHighlighted ? 'border-t border-border' : ''}`}
                 >
-                  <div className={`w-12 h-full text-center flex items-center justify-center border-r border-border shrink-0 ${isHighlighted ? 'text-white font-bold bg-accent' : 'text-textDim'}`}>
+                  <div className={`sticky left-0 z-20 w-12 h-full text-center flex items-center justify-center border-r border-border shrink-0 ${isHighlighted ? 'text-white font-bold bg-accent shadow-md' : 'text-textDim bg-panel'}`}>
                     {displayRow}
                   </div>
 

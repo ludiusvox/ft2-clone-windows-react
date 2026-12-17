@@ -11,9 +11,36 @@ use midir::{MidiInput, MidiInputConnection};
 
 static HAS_AUDIO: AtomicBool = AtomicBool::new(false);
 static RENDER_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static LAST_AUDIO_TIME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn current_time_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Ft2CState {
+    pub song_pos: i32,
+    pub pattern_row: i32,
+    pub tick: i32,
+    pub speed: i32,
+    pub bpm: i32,
+    pub num_channels: i32,
+    pub num_orders: i32,
+    pub num_patterns: i32,
+    pub num_instruments: i32,
+    pub is_playing: i32,
+    pub current_pattern: i32,
+    pub global_volume: i32,
+    pub repeat_start: i32,
+    pub padding: i32,
+    pub playback_time_seconds: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Ft2SyncState {
     pub song_pos: i32,
     pub pattern_row: i32,
@@ -29,6 +56,32 @@ pub struct Ft2SyncState {
     pub global_volume: i32,
     pub repeat_start: i32,
     pub playback_time_seconds: f64,
+    pub orders: Vec<u8>,
+}
+
+fn fetch_full_sync_state() -> Ft2SyncState {
+    let mut c_state = Ft2CState::default();
+    unsafe { ft2_api_get_sync_state(&mut c_state as *mut _ as *mut _); }
+    let mut orders_buf = [0u8; 256];
+    unsafe { ft2_api_get_orders(orders_buf.as_mut_ptr(), 256); }
+
+    Ft2SyncState {
+        song_pos: c_state.song_pos,
+        pattern_row: c_state.pattern_row,
+        tick: c_state.tick,
+        speed: c_state.speed,
+        bpm: c_state.bpm,
+        num_channels: c_state.num_channels,
+        num_orders: c_state.num_orders,
+        num_patterns: c_state.num_patterns,
+        num_instruments: c_state.num_instruments,
+        is_playing: c_state.is_playing != 0,
+        current_pattern: c_state.current_pattern,
+        global_volume: c_state.global_volume,
+        repeat_start: c_state.repeat_start,
+        playback_time_seconds: c_state.playback_time_seconds,
+        orders: orders_buf.to_vec(),
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -79,7 +132,7 @@ extern "C" {
     fn ft2_api_set_interpolation(interpolation_type: c_int);
     #[allow(dead_code)]
     fn ft2_api_tick();
-    fn ft2_api_get_sync_state(out_state: *mut Ft2SyncState);
+    fn ft2_api_get_sync_state(out_state: *mut Ft2CState);
     fn ft2_api_get_module_name(out_name: *mut c_char, max_len: usize);
     fn ft2_api_get_instrument_name(inst_num: c_int, out_name: *mut c_char, max_len: usize);
     fn ft2_api_get_sample_name(inst_num: c_int, smp_num: c_int, out_name: *mut c_char, max_len: usize);
@@ -173,26 +226,31 @@ struct MidiState {
 // --- Tauri Commands ---
 #[tauri::command]
 fn start_playback() {
+    eprintln!("[RUST IPC] start_playback invoked");
     unsafe { ft2_api_play(); }
 }
 
 #[tauri::command]
 fn play_pattern() {
+    eprintln!("[RUST IPC] play_pattern invoked");
     unsafe { ft2_api_play_pattern(); }
 }
 
 #[tauri::command]
 fn pause_playback() {
+    eprintln!("[RUST IPC] pause_playback invoked");
     unsafe { ft2_api_pause(); }
 }
 
 #[tauri::command]
 fn stop_playback() {
+    eprintln!("[RUST IPC] stop_playback invoked");
     unsafe { ft2_api_stop(); }
 }
 
 #[tauri::command]
 fn set_playback_position(song_pos: i32, row: i32) {
+    eprintln!("[RUST IPC] set_playback_position: song_pos={}, row={}", song_pos, row);
     unsafe { ft2_api_set_position(song_pos, row); }
 }
 
@@ -225,15 +283,7 @@ fn get_module_info() -> ModuleInfo {
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
 
-    let mut state = Ft2SyncState {
-        song_pos: 0, pattern_row: 0, tick: 0, speed: 6, bpm: 125,
-        num_channels: 8, num_orders: 1, num_patterns: 256, num_instruments: 128, is_playing: false, current_pattern: 0,
-        global_volume: 64, repeat_start: 0, playback_time_seconds: 0.0
-    };
-    unsafe { ft2_api_get_sync_state(&mut state); }
-
-    let mut orders_buf = [0u8; 256];
-    unsafe { ft2_api_get_orders(orders_buf.as_mut_ptr(), 256); }
+    let state = fetch_full_sync_state();
 
     let mut instrument_names = Vec::with_capacity(128);
     for i in 1..=128 {
@@ -251,7 +301,7 @@ fn get_module_info() -> ModuleInfo {
         num_channels: state.num_channels,
         num_patterns: state.num_patterns,
         num_instruments: state.num_instruments,
-        orders: orders_buf[..state.num_orders as usize].to_vec(),
+        orders: state.orders.clone(),
         instrument_names,
     }
 }
@@ -271,13 +321,7 @@ fn get_sample_waveform(inst_num: i32, smp_num: i32, max_samples: i32) -> Vec<i8>
 
 #[tauri::command]
 fn get_sync_state() -> Ft2SyncState {
-    let mut state = Ft2SyncState {
-        song_pos: 0, pattern_row: 0, tick: 0, speed: 6, bpm: 125,
-        num_channels: 8, num_orders: 1, num_patterns: 256, num_instruments: 128, is_playing: false, current_pattern: 0,
-        global_volume: 64, repeat_start: 0, playback_time_seconds: 0.0
-    };
-    unsafe { ft2_api_get_sync_state(&mut state); }
-    state
+    fetch_full_sync_state()
 }
 
 #[tauri::command]
@@ -433,6 +477,7 @@ fn set_speed(speed: i32) {
 
 #[tauri::command]
 fn set_song_length(len: i32) {
+    eprintln!("[RUST IPC] set_song_length: len={}", len);
     unsafe { ft2_api_set_song_length(len); }
 }
 
@@ -458,16 +503,19 @@ fn get_global_volume() -> i32 {
 
 #[tauri::command]
 fn insert_order(pos: i32) {
+    eprintln!("[RUST IPC] insert_order: pos={}", pos);
     unsafe { ft2_api_insert_order(pos); }
 }
 
 #[tauri::command]
 fn delete_order(pos: i32) {
+    eprintln!("[RUST IPC] delete_order: pos={}", pos);
     unsafe { ft2_api_delete_order(pos); }
 }
 
 #[tauri::command]
 fn set_order_pattern(pos: i32, patt: u8) {
+    eprintln!("[RUST IPC] set_order_pattern: pos={}, patt={}", pos, patt);
     unsafe { ft2_api_set_order_pattern(pos, patt); }
 }
 
@@ -495,8 +543,22 @@ fn get_sample_length(inst_num: i32, smp_num: i32) -> i32 {
     unsafe { ft2_api_get_sample_length(inst_num, smp_num) }
 }
 
+#[cfg(target_os = "linux")]
+fn suppress_alsa_stderr() {
+    unsafe {
+        extern "C" {
+            fn snd_lib_error_set_handler(handler: *const std::ffi::c_void);
+        }
+        snd_lib_error_set_handler(std::ptr::null());
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn suppress_alsa_stderr() {}
+
 #[tauri::command]
 fn get_audio_devices() -> Vec<String> {
+    suppress_alsa_stderr();
     let host = cpal::default_host();
     let mut devices = Vec::new();
     if let Ok(output_devices) = host.output_devices() {
@@ -511,6 +573,7 @@ fn get_audio_devices() -> Vec<String> {
 
 #[tauri::command]
 fn get_midi_input_devices() -> Vec<String> {
+    suppress_alsa_stderr();
     let mut names = Vec::new();
     if let Ok(midi_in) = MidiInput::new("FT2 Clone Input") {
         for port in midi_in.ports() {
@@ -626,6 +689,7 @@ fn toggle_fullscreen(window: tauri::Window) -> Result<bool, String> {
 }
 
 fn init_cpal_audio() -> Option<cpal::Stream> {
+    suppress_alsa_stderr();
     let host = cpal::default_host();
     let device = host.default_output_device()?;
     let config = match device.default_output_config() {
@@ -641,14 +705,18 @@ fn init_cpal_audio() -> Option<cpal::Stream> {
 
     let sample_format = config.sample_format();
     let stream_config: cpal::StreamConfig = config.into();
+    let num_channels = stream_config.channels as usize;
 
     let stream_res = match sample_format {
         cpal::SampleFormat::F32 => device.build_output_stream(
             &stream_config,
             move |data: &mut [f32], _| {
-                let num_frames = data.len() / 2;
-                unsafe { ft2_api_render_interleaved(data.as_mut_ptr(), num_frames as c_int); }
-                RENDER_COUNTER.fetch_add(1, Ordering::Relaxed);
+                let num_frames = if num_channels > 0 { data.len() / num_channels } else { data.len() / 2 };
+                if num_frames > 0 {
+                    unsafe { ft2_api_render_interleaved(data.as_mut_ptr(), num_frames as c_int); }
+                    RENDER_COUNTER.fetch_add(1, Ordering::Relaxed);
+                    LAST_AUDIO_TIME.store(current_time_millis(), Ordering::Relaxed);
+                }
             },
             |_err| {
                 // Ignore CPAL errors to prevent ALSA POLLERR log spam on underruns
@@ -658,13 +726,17 @@ fn init_cpal_audio() -> Option<cpal::Stream> {
         cpal::SampleFormat::I16 => device.build_output_stream(
             &stream_config,
             move |data: &mut [i16], _| {
-                let num_frames = data.len() / 2;
-                let mut f32_buf = vec![0.0f32; data.len()];
-                unsafe { ft2_api_render_interleaved(f32_buf.as_mut_ptr(), num_frames as c_int); }
-                RENDER_COUNTER.fetch_add(1, Ordering::Relaxed);
-                for (i, &sample) in f32_buf.iter().enumerate() {
-                    let s = (sample * 32767.0).clamp(-32768.0, 32767.0);
-                    data[i] = s as i16;
+                let num_frames = if num_channels > 0 { data.len() / num_channels } else { data.len() / 2 };
+                if num_frames > 0 {
+                    let mut f32_buf = vec![0.0f32; num_frames * 2];
+                    unsafe { ft2_api_render_interleaved(f32_buf.as_mut_ptr(), num_frames as c_int); }
+                    RENDER_COUNTER.fetch_add(1, Ordering::Relaxed);
+                    LAST_AUDIO_TIME.store(current_time_millis(), Ordering::Relaxed);
+                    let samples_to_copy = data.len().min(f32_buf.len());
+                    for i in 0..samples_to_copy {
+                        let s = (f32_buf[i] * 32767.0).clamp(-32768.0, 32767.0);
+                        data[i] = s as i16;
+                    }
                 }
             },
             |_err| {
@@ -675,13 +747,17 @@ fn init_cpal_audio() -> Option<cpal::Stream> {
         cpal::SampleFormat::U16 => device.build_output_stream(
             &stream_config,
             move |data: &mut [u16], _| {
-                let num_frames = data.len() / 2;
-                let mut f32_buf = vec![0.0f32; data.len()];
-                unsafe { ft2_api_render_interleaved(f32_buf.as_mut_ptr(), num_frames as c_int); }
-                RENDER_COUNTER.fetch_add(1, Ordering::Relaxed);
-                for (i, &sample) in f32_buf.iter().enumerate() {
-                    let s = (sample * 32767.0 + 32768.0).clamp(0.0, 65535.0);
-                    data[i] = s as u16;
+                let num_frames = if num_channels > 0 { data.len() / num_channels } else { data.len() / 2 };
+                if num_frames > 0 {
+                    let mut f32_buf = vec![0.0f32; num_frames * 2];
+                    unsafe { ft2_api_render_interleaved(f32_buf.as_mut_ptr(), num_frames as c_int); }
+                    RENDER_COUNTER.fetch_add(1, Ordering::Relaxed);
+                    LAST_AUDIO_TIME.store(current_time_millis(), Ordering::Relaxed);
+                    let samples_to_copy = data.len().min(f32_buf.len());
+                    for i in 0..samples_to_copy {
+                        let s = (f32_buf[i] * 32767.0 + 32768.0).clamp(0.0, 65535.0);
+                        data[i] = s as u16;
+                    }
                 }
             },
             |_err| {
@@ -724,6 +800,7 @@ pub fn run() {
             std::thread::spawn(move || {
                 let mut dummy_buf = vec![0.0f32; 4096];
                 let mut last_tick_time = std::time::Instant::now();
+                let mut last_render_counter = 0u64;
 
                 loop {
                     std::thread::sleep(Duration::from_millis(16)); // ~60fps
@@ -732,26 +809,28 @@ pub fn run() {
                     let elapsed = now.duration_since(last_tick_time);
                     last_tick_time = now;
 
-                    let mut state = Ft2SyncState {
-                        song_pos: 0, pattern_row: 0, tick: 0, speed: 6, bpm: 125,
-                        num_channels: 8, num_orders: 1, num_patterns: 256, num_instruments: 128, is_playing: false, current_pattern: 0,
-                        global_volume: 64, repeat_start: 0, playback_time_seconds: 0.0
-                    };
+                    let mut state = fetch_full_sync_state();
 
-                    unsafe {
-                        ft2_api_get_sync_state(&mut state);
-                    }
+                    // Check if CPAL audio stream is actively rendering audio buffers
+                    let now_ms = current_time_millis();
+                    let last_audio_ms = LAST_AUDIO_TIME.load(Ordering::Relaxed);
+                    let current_counter = RENDER_COUNTER.load(Ordering::Relaxed);
 
-                    let audio_active = HAS_AUDIO.load(Ordering::Relaxed);
-                    if !audio_active && state.is_playing {
+                    let cpal_active = HAS_AUDIO.load(Ordering::Relaxed)
+                        && (now_ms.saturating_sub(last_audio_ms) < 300)
+                        && (current_counter != last_render_counter);
+
+                    last_render_counter = current_counter;
+
+                    if !cpal_active && state.is_playing {
                         let samples_needed = ((elapsed.as_secs_f64() * 48000.0) as usize).clamp(128, 4096);
-                        if dummy_buf.len() < samples_needed {
-                            dummy_buf.resize(samples_needed, 0.0);
+                        if dummy_buf.len() < samples_needed * 2 {
+                            dummy_buf.resize(samples_needed * 2, 0.0);
                         }
                         unsafe {
                             ft2_api_render_interleaved(dummy_buf.as_mut_ptr(), samples_needed as c_int);
-                            ft2_api_get_sync_state(&mut state);
                         }
+                        state = fetch_full_sync_state();
                     }
 
                     let _ = app_handle.emit("sync-state", state);

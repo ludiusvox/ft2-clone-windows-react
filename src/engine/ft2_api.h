@@ -19,10 +19,11 @@ typedef struct {
     int32_t numOrders;
     int32_t numPatterns;
     int32_t numInstruments;
-    bool isPlaying;
+    int32_t isPlaying;
     int32_t currentPattern;
     int32_t globalVolume;
     int32_t repeatStart;
+    int32_t padding;
     double playbackTimeSeconds;
 } ft2_sync_state_t;
 

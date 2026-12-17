@@ -68,15 +68,15 @@ export function InstrumentEditor({ selectedInstr, moduleInfo }: Props) {
 
   const loadData = useCallback(async () => {
     try {
-      const vEnv = await invoke<Ft2Envelope>('get_envelope', { instNum: selectedInstr, envType: 0 });
+      const vEnv = await invoke<Ft2Envelope>('get_envelope', { inst_num: selectedInstr, env_type: 0 });
       if (vEnv && vEnv.num_points > 0) setVolEnv(vEnv);
       else setVolEnv(DEFAULT_VOL_ENV);
 
-      const pEnv = await invoke<Ft2Envelope>('get_envelope', { instNum: selectedInstr, envType: 1 });
+      const pEnv = await invoke<Ft2Envelope>('get_envelope', { inst_num: selectedInstr, env_type: 1 });
       if (pEnv && pEnv.num_points > 0) setPanEnv(pEnv);
       else setPanEnv(DEFAULT_PAN_ENV);
 
-      const p = await invoke<Ft2InstrumentParams>('get_instrument_params', { instNum: selectedInstr });
+      const p = await invoke<Ft2InstrumentParams>('get_instrument_params', { inst_num: selectedInstr });
       if (p) setParams(p);
     } catch {
       // fallback
@@ -89,17 +89,17 @@ export function InstrumentEditor({ selectedInstr, moduleInfo }: Props) {
 
   const updateVolEnv = (next: Ft2Envelope) => {
     setVolEnv(next);
-    invoke('set_envelope', { instNum: selectedInstr, envType: 0, env: next });
+    invoke('set_envelope', { inst_num: selectedInstr, env_type: 0, env: next });
   };
 
   const updatePanEnv = (next: Ft2Envelope) => {
     setPanEnv(next);
-    invoke('set_envelope', { instNum: selectedInstr, envType: 1, env: next });
+    invoke('set_envelope', { inst_num: selectedInstr, env_type: 1, env: next });
   };
 
   const updateParams = (next: Ft2InstrumentParams) => {
     setParams(next);
-    invoke('set_instrument_params', { instNum: selectedInstr, params: next });
+    invoke('set_instrument_params', { inst_num: selectedInstr, params: next });
   };
 
   const handleEnvelopeClick = (envType: 0 | 1, e: React.MouseEvent<SVGSVGElement>) => {
@@ -315,7 +315,7 @@ export function InstrumentEditor({ selectedInstr, moduleInfo }: Props) {
   };
 
   const triggerTestNote = (note: number) => {
-    invoke('trigger_note', { ch: 0, note, instNum: selectedInstr, vol: 64 });
+    invoke('trigger_note', { ch: 0, note, inst_num: selectedInstr, vol: 64 });
   };
 
   const stopTestNote = () => {

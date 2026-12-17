@@ -13,17 +13,18 @@ interface Props {
   setSelectedInstr: (n: number) => void;
   selectedSample: number;
   setSelectedSample: (n: number) => void;
+  onPatternChange?: (patt: number) => void;
 }
 
 function formatTime(totalSeconds?: number): string {
-  if (totalSeconds === undefined || isNaN(totalSeconds) || totalSeconds < 0) return "00:00";
-  const totalS = Math.floor(totalSeconds);
-  const m = Math.floor(totalS / 60);
-  const s = totalS % 60;
-  return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+  if (totalSeconds === undefined || isNaN(totalSeconds) || totalSeconds < 0) return "00:00.0";
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = Math.floor(totalSeconds % 60);
+  const tenths = Math.floor((totalSeconds % 1) * 10);
+  return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${tenths}`;
 }
 
-export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, selectedInstr, setSelectedInstr, selectedSample, setSelectedSample }: Props) {
+export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, selectedInstr, setSelectedInstr, selectedSample, setSelectedSample, onPatternChange }: Props) {
   const [patternRows, setPatternRows] = useState<number>(64);
   const [editAddStep, setEditAddStep] = useState<number>(1);
   const [orderScrollOffset, setOrderScrollOffset] = useState<number>(0);
@@ -35,7 +36,7 @@ export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, sel
     const names: string[] = [];
     for (let i = 0; i < 16; i++) {
       try {
-        const name = await invoke<string>('get_sample_name', { instNum: selectedInstr, smpNum: i });
+        const name = await invoke<string>('get_sample_name', { inst_num: selectedInstr, smp_num: i });
         names.push(name || '');
       } catch (err) {
         names.push('');
@@ -58,12 +59,34 @@ export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, sel
   const [localPattNum, setLocalPattNum] = useState<number>(syncState.current_pattern);
   const [localGlobalVol, setLocalGlobalVol] = useState<number>(syncState.global_volume);
   const [localOrders, setLocalOrders] = useState<number[]>([]);
+  const [localSongPos, setLocalSongPos] = useState<number>(syncState.song_pos);
+  const songPosRef = useRef<number>(syncState.song_pos);
 
   useEffect(() => {
-    if (moduleInfo?.orders) {
-      setLocalOrders(moduleInfo.orders);
+    songPosRef.current = syncState.song_pos;
+    setLocalSongPos(syncState.song_pos);
+  }, [syncState.song_pos]);
+
+  useEffect(() => {
+    if (moduleInfo) {
+      if (moduleInfo.orders && moduleInfo.orders.length > 0) {
+        setLocalOrders(moduleInfo.orders);
+        const firstPatt = moduleInfo.orders[0] !== undefined ? moduleInfo.orders[0] : 0;
+        setLocalPattNum(firstPatt);
+        pattNumRef.current = firstPatt;
+      }
+      setLocalSongLen(moduleInfo.song_length);
+      songLenRef.current = moduleInfo.song_length;
+      setLocalSongPos(0);
+      songPosRef.current = 0;
     }
-  }, [moduleInfo?.orders]);
+  }, [moduleInfo]);
+
+  useEffect(() => {
+    if (syncState.orders && syncState.orders.length > 0) {
+      setLocalOrders(syncState.orders);
+    }
+  }, [syncState.orders]);
 
   const bpmRef = useRef(syncState.bpm);
   const speedRef = useRef(syncState.speed);
@@ -94,17 +117,24 @@ export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, sel
   }, [syncState.repeat_start]);
 
   useEffect(() => {
-    pattNumRef.current = syncState.current_pattern;
-    setLocalPattNum(syncState.current_pattern);
-  }, [syncState.current_pattern]);
+    if (syncState.is_playing) {
+      pattNumRef.current = syncState.current_pattern;
+      setLocalPattNum(syncState.current_pattern);
+      if (onPatternChange) onPatternChange(syncState.current_pattern);
+    }
+  }, [syncState.current_pattern, syncState.is_playing, onPatternChange]);
 
   const orderListRef = useRef<HTMLDivElement>(null);
 
-  // Keep order scroll position updated during song playback
+  // Keep order scroll position updated during song playback without shifting main window layout
   useEffect(() => {
-    const el = document.getElementById(`order-row-${syncState.song_pos}`);
-    if (el) {
-      el.scrollIntoView({ block: 'center' });
+    if (orderListRef.current) {
+      const rowEl = document.getElementById(`order-row-${syncState.song_pos}`);
+      if (rowEl) {
+        const container = orderListRef.current;
+        const top = rowEl.offsetTop - container.clientHeight / 2 + rowEl.clientHeight / 2;
+        container.scrollTop = Math.max(0, top);
+      }
     }
   }, [syncState.song_pos]);
 
@@ -133,26 +163,43 @@ export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, sel
 
   // Order List & Song Length controls
   const handleInsertOrder = async () => {
-    await invoke('insert_order', { pos: syncState.song_pos });
-    const info = await invoke<ModuleInfo>('get_module_info');
-    setLocalOrders(info.orders);
-    setLocalSongLen(info.song_length);
-    songLenRef.current = info.song_length;
+    try {
+      const currentPos = songPosRef.current;
+      console.log(`[UI LOG] handleInsertOrder: currentPos=${currentPos}`);
+      await invoke('insert_order', { pos: currentPos });
+      const newLen = localSongLen + 1;
+      setLocalSongLen(newLen);
+      songLenRef.current = newLen;
+      const nextPos = Math.min(255, currentPos + 1);
+      await selectOrderPos(nextPos, newLen);
+    } catch (err) {
+      console.error('[UI LOG] handleInsertOrder failed:', err);
+    }
   };
 
   const handleDeleteOrder = async () => {
-    await invoke('delete_order', { pos: syncState.song_pos });
-    const info = await invoke<ModuleInfo>('get_module_info');
-    setLocalOrders(info.orders);
-    setLocalSongLen(info.song_length);
-    songLenRef.current = info.song_length;
+    try {
+      const currentPos = songPosRef.current;
+      console.log(`[UI LOG] handleDeleteOrder: currentPos=${currentPos}`);
+      await invoke('delete_order', { pos: currentPos });
+      const newLen = Math.max(1, localSongLen - 1);
+      setLocalSongLen(newLen);
+      songLenRef.current = newLen;
+      const nextPos = Math.min(newLen - 1, currentPos);
+      await selectOrderPos(nextPos, newLen);
+    } catch (err) {
+      console.error('[UI LOG] handleDeleteOrder failed:', err);
+    }
   };
 
-  const handleSongLenChange = (delta: number) => {
+  const handleSongLenChange = async (delta: number) => {
     const newLen = Math.max(1, Math.min(256, songLenRef.current + delta));
     songLenRef.current = newLen;
     setLocalSongLen(newLen);
-    invoke('set_song_length', { len: newLen });
+    await invoke('set_song_length', { len: newLen });
+    if (syncState.song_pos >= newLen) {
+      await selectOrderPos(newLen - 1, newLen);
+    }
   };
 
   const handleRepStartChange = (delta: number) => {
@@ -196,28 +243,65 @@ export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, sel
     setEditAddStep(prev => Math.max(0, Math.min(16, prev + delta)));
   };
 
+  const selectOrderPos = async (newPos: number, overrideLen?: number, overrideOrders?: number[]) => {
+    const len = overrideLen !== undefined ? overrideLen : (songLenRef.current || localSongLen || syncState.num_orders || 1);
+    const targetPos = len > 0 ? ((newPos % len) + len) % len : 0;
+    songPosRef.current = targetPos;
+    setLocalSongPos(targetPos);
+
+    const currentOrders = overrideOrders || (localOrders.length > 0 ? localOrders : (syncState.orders || []));
+    const immediatePatt = currentOrders[targetPos] !== undefined ? currentOrders[targetPos] : 0;
+
+    pattNumRef.current = immediatePatt;
+    setLocalPattNum(immediatePatt);
+    if (onPatternChange) onPatternChange(immediatePatt);
+
+    console.log(`[UI LOG] selectOrderPos: newPos=${newPos}, targetPos=${targetPos}, immediatePatt=${immediatePatt}`);
+
+    await invoke('set_playback_position', { song_pos: targetPos, row: 0 });
+
+    try {
+      const info = await invoke<ModuleInfo>('get_module_info');
+      if (info && info.orders && info.orders[targetPos] !== undefined) {
+        const confirmedPatt = info.orders[targetPos];
+        setLocalOrders(info.orders);
+        pattNumRef.current = confirmedPatt;
+        setLocalPattNum(confirmedPatt);
+        if (onPatternChange) onPatternChange(confirmedPatt);
+      }
+    } catch (err) {
+      console.error('[UI LOG] selectOrderPos get_module_info error:', err);
+    }
+  };
+
   // Pattern controls
-  const handlePatternNumChange = (delta: number) => {
-    const newPatt = Math.max(0, Math.min(255, pattNumRef.current + delta));
+  const handlePatternNumChange = async (delta: number) => {
+    const activePos = songPosRef.current;
+    const ordersList = syncState.orders && syncState.orders.length > 0 ? syncState.orders : localOrders;
+    const currentPatt = ordersList[activePos] !== undefined ? ordersList[activePos] : localPattNum;
+    const newPatt = ((currentPatt + delta) % 256 + 256) % 256;
+    console.log(`[UI LOG] handlePatternNumChange: delta=${delta}, activePos=${activePos}, currentPatt=${currentPatt}, newPatt=${newPatt}`);
     pattNumRef.current = newPatt;
     setLocalPattNum(newPatt);
+    if (onPatternChange) onPatternChange(newPatt);
 
     setLocalOrders(prev => {
       const next = [...prev];
-      if (syncState.song_pos < next.length) {
-        next[syncState.song_pos] = newPatt;
+      if (activePos < 256) {
+        next[activePos] = newPatt;
       }
       return next;
     });
 
-    invoke('set_order_pattern', { pos: syncState.song_pos, patt: newPatt });
+    await invoke('set_order_pattern', { pos: activePos, patt: newPatt });
+    await invoke('set_playback_position', { song_pos: activePos, row: syncState.pattern_row });
   };
 
   const handlePatternRowsChange = (delta: number) => {
     const newRows = Math.max(1, Math.min(256, patternRowsRef.current + delta));
     patternRowsRef.current = newRows;
     setPatternRows(newRows);
-    invoke('set_pattern_num_rows', { patt: syncState.current_pattern, numRows: newRows });
+    invoke('set_pattern_num_rows', { patt: syncState.current_pattern, num_rows: newRows });
   };
 
   const handleExpandPattern = () => {
@@ -240,10 +324,10 @@ export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, sel
 
   const moduleName = moduleInfo?.name && moduleInfo.name.trim().length > 0 ? moduleInfo.name : 'Untitled Module';
   const instruments = moduleInfo?.instrument_names || [];
-  const orders = localOrders;
+  const orders = syncState.orders && syncState.orders.length > 0 ? syncState.orders : localOrders;
 
   const orderIndices = Array.from(
-    { length: Math.max(localSongLen, orders.length, 1) },
+    { length: Math.max(1, localSongLen) },
     (_, i) => i
   );
 
@@ -252,56 +336,72 @@ export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, sel
       {/* 1. Order List / Song Length / Repeat Start Box */}
       <div className="flex-[1.1] min-w-[200px] modern-panel p-2 flex flex-col gap-1 shrink-0">
         <div className="flex gap-1 h-28">
-          {/* Order Pos Box */}
-          <div
-            ref={orderListRef}
-            className="flex-1 bg-black border border-border flex flex-col overflow-y-auto p-1 font-mono text-[11px] relative"
-          >
-            {orderIndices.map(idx => {
-              const patt = orders[idx] !== undefined ? orders[idx] : 0;
-              const isSelected = idx === syncState.song_pos;
-              return (
-                <div
-                  key={idx}
-                  id={`order-row-${idx}`}
-                  className={`flex justify-between px-1 py-0.5 rounded cursor-pointer ${
-                    isSelected ? 'bg-accent/50 text-white font-bold' : 'text-textDim hover:text-white'
-                  }`}
-                  onClick={() => {
-                    invoke('set_playback_position', { songPos: idx, row: 0 });
-                    pattNumRef.current = patt;
-                    setLocalPattNum(patt);
-                  }}
-                >
-                  <span className="text-accent font-bold">{idx.toString(16).toUpperCase().padStart(2, '0')}</span>
-                  <span>{patt.toString(16).toUpperCase().padStart(2, '0')}</span>
-                </div>
-              );
-            })}
+          {/* Order Pos & Pattern Navigator Box */}
+          <div className="flex-1 flex flex-col bg-black border border-border overflow-hidden">
+            <div className="flex justify-between px-1.5 py-0.5 bg-panel border-b border-border text-[9px] font-bold text-textDim uppercase tracking-wider select-none shrink-0">
+              <span title="Order Position">POS</span>
+              <span title="Pattern Number">PAT</span>
+            </div>
+            <div
+              ref={orderListRef}
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  selectOrderPos(syncState.song_pos - 1);
+                } else if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  selectOrderPos(syncState.song_pos + 1);
+                }
+              }}
+              className="flex-1 overflow-y-auto p-1 font-mono text-[11px] flex flex-col relative outline-none focus:ring-1 focus:ring-accent/50"
+            >
+              {orderIndices.map(idx => {
+                const patt = orders[idx] !== undefined ? orders[idx] : 0;
+                const isSelected = idx === localSongPos;
+                return (
+                  <div
+                    key={idx}
+                    id={`order-row-${idx}`}
+                    className={`flex justify-between items-center px-1.5 py-0.5 rounded cursor-pointer transition-colors ${
+                      isSelected
+                        ? 'bg-accent text-white font-bold border-l-4 border-white shadow-md ring-1 ring-white/40'
+                        : 'text-textDim hover:bg-border/30 hover:text-white'
+                    }`}
+                    onClick={() => selectOrderPos(idx)}
+                  >
+                    <div className="flex items-center gap-1 font-mono">
+                      {isSelected && <span className="text-[9px] text-yellow-300 font-bold">►</span>}
+                      <span className={isSelected ? 'text-white font-bold' : 'text-accent font-bold'}>
+                        {idx.toString(16).toUpperCase().padStart(2, '0')}
+                      </span>
+                    </div>
+                    <span className="font-mono text-white font-bold">
+                      {patt.toString(16).toUpperCase().padStart(2, '0')}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
           </div>
 
           {/* Order List Scroll Arrow Buttons */}
-          <div className="flex flex-col gap-1 w-6 justify-center">
+          <div className="flex flex-col gap-1 w-7 justify-center">
             <button
               className="modern-btn !p-0.5 flex items-center justify-center h-6"
-              onClick={() => {
-                const nextPos = Math.max(0, syncState.song_pos - 1);
-                invoke('set_playback_position', { songPos: nextPos, row: 0 });
-              }}
-              title="Previous Order"
+              onClick={() => selectOrderPos(songPosRef.current - 1)}
+              title="Previous Position in Sequence"
             >
               <ArrowUp size={10} />
             </button>
-            <div className="w-full h-8 bg-black border border-border flex items-center justify-center text-[9px] text-textDim font-mono">
-              {syncState.song_pos.toString(16).toUpperCase().padStart(2, '0')}
+            <div className="w-full h-8 bg-black border border-border flex flex-col items-center justify-center font-mono" title="Current Order Position">
+              <span className="text-[7px] text-textDim leading-none uppercase">POS</span>
+              <span className="text-[10px] text-accent font-bold leading-none mt-0.5">{localSongPos.toString(16).toUpperCase().padStart(2, '0')}</span>
             </div>
             <button
               className="modern-btn !p-0.5 flex items-center justify-center h-6"
-              onClick={() => {
-                const nextPos = Math.min(Math.max(0, localSongLen - 1), syncState.song_pos + 1);
-                invoke('set_playback_position', { songPos: nextPos, row: 0 });
-              }}
-              title="Next Order"
+              onClick={() => selectOrderPos(songPosRef.current + 1)}
+              title="Next Position in Sequence"
             >
               <ArrowDown size={10} />
             </button>
@@ -314,10 +414,10 @@ export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, sel
             </button>
 
             <div className="flex gap-1 h-6">
-              <button className="modern-btn flex-1 !p-0 flex items-center justify-center" onClick={(e) => { e.stopPropagation(); handlePatternNumChange(1); }} title="Increase Pattern">
+              <button className="modern-btn flex-1 !p-0 flex items-center justify-center" onClick={(e) => { e.stopPropagation(); handlePatternNumChange(1); }} title="Increase Pattern Number">
                 <ArrowUp size={10} />
               </button>
-              <button className="modern-btn flex-1 !p-0 flex items-center justify-center" onClick={(e) => { e.stopPropagation(); handlePatternNumChange(-1); }} title="Decrease Pattern">
+              <button className="modern-btn flex-1 !p-0 flex items-center justify-center" onClick={(e) => { e.stopPropagation(); handlePatternNumChange(-1); }} title="Decrease Pattern Number">
                 <ArrowDown size={10} />
               </button>
             </div>
@@ -476,9 +576,33 @@ export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, sel
             </button>
           </div>
           <div className="grid grid-cols-3 gap-1">
-            <button className="modern-btn modern-btn-active !px-1 py-1 flex items-center justify-center gap-1 text-[11px]" onClick={playSong}><Play size={10}/> Song</button>
-            <button className="modern-btn !px-1 py-1 flex items-center justify-center gap-1 text-[11px]" onClick={playPtn}><Play size={10}/> Ptn</button>
-            <button className="modern-btn !px-1 py-1 flex items-center justify-center gap-1 text-[11px]" onClick={stopSong}><Square size={10}/> Stop</button>
+            <button
+              className={`modern-btn !px-1 py-1 flex items-center justify-center gap-1 text-[11px] ${
+                syncState.is_playing ? 'modern-btn-active bg-accent text-white font-bold shadow' : ''
+              }`}
+              onClick={playSong}
+              title="Play Song"
+            >
+              <Play size={10}/> Song
+            </button>
+            <button
+              className={`modern-btn !px-1 py-1 flex items-center justify-center gap-1 text-[11px] ${
+                syncState.is_playing ? 'bg-accent/70 text-white font-bold' : ''
+              }`}
+              onClick={playPtn}
+              title="Play Pattern"
+            >
+              <Play size={10}/> Ptn
+            </button>
+            <button
+              className={`modern-btn !px-1 py-1 flex items-center justify-center gap-1 text-[11px] ${
+                !syncState.is_playing ? 'modern-btn-active bg-red-950/60 text-red-300 font-bold border border-red-800/50' : ''
+              }`}
+              onClick={stopSong}
+              title="Stop Playback"
+            >
+              <Square size={10}/> Stop
+            </button>
           </div>
         </div>
 
