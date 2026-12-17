@@ -27,8 +27,19 @@ static inline void api_unlock(void) {
 }
 #else
 #include <pthread.h>
-static pthread_mutex_t engine_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t engine_lock;
+static pthread_once_t engine_lock_once = PTHREAD_ONCE_INIT;
+
+static void init_engine_lock(void) {
+    pthread_mutexattr_t attr;
+    pthread_mutexattr_init(&attr);
+    pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&engine_lock, &attr);
+    pthread_mutexattr_destroy(&attr);
+}
+
 static inline void api_lock(void) {
+    pthread_once(&engine_lock_once, init_engine_lock);
     pthread_mutex_lock(&engine_lock);
 }
 static inline void api_unlock(void) {

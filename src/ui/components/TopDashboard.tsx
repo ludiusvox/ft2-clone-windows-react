@@ -105,12 +105,8 @@ export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, sel
   // Keep order scroll position updated during song playback
   useEffect(() => {
     const el = document.getElementById(`order-row-${syncState.song_pos}`);
-    if (el && orderListRef.current) {
-      const container = orderListRef.current;
-      const elTop = el.offsetTop;
-      const elHeight = el.offsetHeight || 20;
-      const containerHeight = container.clientHeight;
-      container.scrollTop = elTop - containerHeight / 2 + elHeight / 2;
+    if (el) {
+      el.scrollIntoView({ block: 'center' });
     }
   }, [syncState.song_pos]);
 

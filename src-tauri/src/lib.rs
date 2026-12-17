@@ -753,7 +753,7 @@ pub fn run() {
                     }
 
                     // If audio stream is inactive or hardware callbacks aren't firing, drive replayer directly in exact real-time
-                    if stale_counter_ticks >= 2 && state.is_playing {
+                    if stale_counter_ticks >= 1 && state.is_playing {
                         let samples_needed = ((elapsed.as_secs_f64() * 48000.0) as usize).clamp(128, 4096);
                         if dummy_buf.len() < samples_needed {
                             dummy_buf.resize(samples_needed, 0.0);
