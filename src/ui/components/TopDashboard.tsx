@@ -16,13 +16,11 @@ interface Props {
 }
 
 function formatTime(totalSeconds?: number): string {
-  if (totalSeconds === undefined || isNaN(totalSeconds) || totalSeconds < 0) return "00:00:00";
-  const totalMs = Math.floor(totalSeconds * 100);
-  const cs = totalMs % 100;
+  if (totalSeconds === undefined || isNaN(totalSeconds) || totalSeconds < 0) return "00:00";
   const totalS = Math.floor(totalSeconds);
   const m = Math.floor(totalS / 60);
   const s = totalS % 60;
-  return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}:${cs.toString().padStart(2, '0')}`;
+  return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
 }
 
 export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, selectedInstr, setSelectedInstr, selectedSample, setSelectedSample }: Props) {
@@ -457,9 +455,9 @@ export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, sel
             </div>
           </div>
 
-          <div className="flex items-center gap-1 text-[11px] text-text">
-            <span className="text-textDim">Time</span>
-            <strong>{formatTime(syncState.playback_time_seconds)}</strong>
+          <div className="flex items-center gap-1 text-[11px] text-text shrink-0">
+            <span className="text-textDim text-[10px]">Time</span>
+            <strong className="text-accent font-bold font-mono">{formatTime(syncState.playback_time_seconds)}</strong>
           </div>
         </div>
       </div>

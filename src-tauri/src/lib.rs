@@ -723,8 +723,6 @@ pub fn run() {
             // 60Hz Engine Sync Thread
             std::thread::spawn(move || {
                 let mut dummy_buf = vec![0.0f32; 4096];
-                let mut last_render_counter = 0u64;
-                let mut stale_counter_ticks = 0u32;
                 let mut last_tick_time = std::time::Instant::now();
 
                 loop {
@@ -744,16 +742,8 @@ pub fn run() {
                         ft2_api_get_sync_state(&mut state);
                     }
 
-                    let current_counter = RENDER_COUNTER.load(Ordering::Relaxed);
-                    if current_counter == last_render_counter {
-                        stale_counter_ticks = stale_counter_ticks.saturating_add(1);
-                    } else {
-                        last_render_counter = current_counter;
-                        stale_counter_ticks = 0;
-                    }
-
-                    // If audio stream is inactive or hardware callbacks aren't firing, drive replayer directly in exact real-time
-                    if stale_counter_ticks >= 1 && state.is_playing {
+                    let audio_active = HAS_AUDIO.load(Ordering::Relaxed);
+                    if !audio_active && state.is_playing {
                         let samples_needed = ((elapsed.as_secs_f64() * 48000.0) as usize).clamp(128, 4096);
                         if dummy_buf.len() < samples_needed {
                             dummy_buf.resize(samples_needed, 0.0);
