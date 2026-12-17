@@ -2481,6 +2481,11 @@ void setSongPos(int16_t songPos, int16_t row, bool resetTick)
 			song.row = song.currNumRows-1;
 	}
 
+	// update syncing variables for UI feedback
+	song.curReplayerRow = (uint8_t)song.row;
+	song.curReplayerPattNum = (uint8_t)song.pattNum;
+	song.curReplayerSongPos = (uint8_t)song.songPos;
+
 	// if not playing, update local position variables
 	if (!songPlaying)
 	{
@@ -2987,11 +2992,20 @@ void startPlaying(int8_t mode, int16_t row)
 	songPlaying = true;
 
 	resetReplayerState();
+	song.playbackSeconds = 0;
+	song.playbackSecondsFrac56fp = 0;
 	resetPlaybackTime();
 
 	// non-FT2 fix: If song speed was 0, set it back to initial speed on play
 	if (song.speed == 0)
 		song.speed = song.initialSpeed;
+
+	if (song.BPM >= MIN_BPM && song.BPM <= MAX_BPM)
+		setMixerBPM(song.BPM);
+
+	song.curReplayerRow = (uint8_t)song.row;
+	song.curReplayerPattNum = (uint8_t)song.pattNum;
+	song.curReplayerSongPos = (uint8_t)song.songPos;
 
 	// zero tick sample counter so that it will instantly initiate a tick
 	audio.tickSampleCounterFrac = audio.tickSampleCounter = 0;

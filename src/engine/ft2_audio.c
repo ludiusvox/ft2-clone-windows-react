@@ -29,8 +29,9 @@
 static int32_t smpShiftValue;
 static uint32_t oldAudioFreq, tickTimeLenInt, randSeed = INITIAL_DITHER_SEED;
 static uint64_t tickTimeLenFrac;
-static float fSqrtPanningTable[256+1], fAudioNormalizeMul, fPrngStateL, fPrngStateR;
-static voice_t voice[MAX_CHANNELS * 2];
+static float fSqrtPanningTable[256+1], fPrngStateL, fPrngStateR;
+float fAudioNormalizeMul = 1.0f;
+voice_t voice[MAX_CHANNELS * 2];
 
 // globalized
 audio_t audio;
@@ -927,18 +928,91 @@ static void audioCallback(void *userdata, Uint8 *stream, int len)
 	(void)userdata;
 }
 
-static bool setupAudioBuffers(void)
+bool setupAudioBuffers(void)
 {
 	const int32_t maxAudioFreq = MAX(MAX_AUDIO_FREQ, MAX_WAV_RENDER_FREQ);
 	int32_t maxSamplesPerTick = (int32_t)ceil(maxAudioFreq / (MIN_BPM / 2.5)) + 1;
 
-	audio.fMixBufferL = (float *)calloc(maxSamplesPerTick, sizeof (float));
-	audio.fMixBufferR = (float *)calloc(maxSamplesPerTick, sizeof (float));
+	if (audio.fMixBufferL == NULL)
+		audio.fMixBufferL = (float *)calloc(maxSamplesPerTick, sizeof (float));
+	if (audio.fMixBufferR == NULL)
+		audio.fMixBufferR = (float *)calloc(maxSamplesPerTick, sizeof (float));
 
 	if (audio.fMixBufferL == NULL || audio.fMixBufferR == NULL)
 		return false;
 
 	return true;
+}
+
+void ft2_audio_render_float(float *stream, uint32_t numFrames)
+{
+	if (stream == NULL || numFrames == 0)
+		return;
+
+	memset(stream, 0, numFrames * 2 * sizeof(float));
+
+	if (audio.fMixBufferL == NULL || audio.fMixBufferR == NULL)
+	{
+		if (!setupAudioBuffers())
+			return;
+	}
+
+	bool activeVoice = false;
+	for (int i = 0; i < MAX_CHANNELS * 2; i++)
+	{
+		if (voice[i].active)
+		{
+			activeVoice = true;
+			break;
+		}
+	}
+
+	if (!songPlaying && playMode == PLAYMODE_IDLE && !activeVoice)
+		return;
+
+	uint32_t samplesLeft = numFrames;
+	int32_t bufferPosition = 0;
+
+	while (samplesLeft > 0)
+	{
+		if (audio.tickSampleCounter <= 0) // new replayer tick
+		{
+			replayerBusy = true;
+			if (!musicPaused)
+			{
+				if (audio.volumeRampingFlag)
+					resetRampVolumes();
+
+				tickReplayer();
+				updateVoices();
+
+				if (audio.samplesPerTickInt != 0)
+					fillVisualsSyncBuffer();
+			}
+			replayerBusy = false;
+
+			audio.tickSampleCounter = audio.samplesPerTickInt;
+
+			audio.tickSampleCounterFrac += audio.samplesPerTickFrac;
+			if (audio.tickSampleCounterFrac >= BPM_FRAC_SCALE)
+			{
+				audio.tickSampleCounterFrac &= BPM_FRAC_MASK;
+				audio.tickSampleCounter++;
+			}
+		}
+
+		int32_t samplesToMix = (int32_t)samplesLeft;
+		if (audio.tickSampleCounter > 0 && samplesToMix > audio.tickSampleCounter)
+			samplesToMix = audio.tickSampleCounter;
+
+		doChannelMixing(bufferPosition, samplesToMix);
+		bufferPosition += samplesToMix;
+
+		audio.tickSampleCounter -= (uint32_t)samplesToMix;
+		samplesLeft -= (uint32_t)samplesToMix;
+	}
+
+	sendSamples32BitFloatStereo(stream, numFrames);
 }
 
 static void freeAudioBuffers(void)

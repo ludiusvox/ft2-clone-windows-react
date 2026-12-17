@@ -1,7 +1,7 @@
 {
-  "productName": "ft2_clone_react",
+  "productName": "vox_tracker_on_ft2",
   "version": "0.1.0",
-  "identifier": "com.ft2clone.react",
+  "identifier": "com.voxtracker.ft2",
   "build": {
     "beforeDevCommand": "npm run dev",
     "beforeBuildCommand": "npm run build",
@@ -11,7 +11,7 @@
   "app": {
     "windows": [
       {
-        "title": "Fasttracker II Clone",
+        "title": "Vox Tracker on FT2",
         "width": 1024,
         "height": 768
       }

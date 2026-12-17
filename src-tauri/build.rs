@@ -1,13 +1,19 @@
 fn main() {
-    // Tell Cargo to re-run this script if the C Engine changes
     println!("cargo:rerun-if-changed=../src/engine/ft2_api.c");
     println!("cargo:rerun-if-changed=../src/engine/ft2_api.h");
 
-    // Use the `cc` crate to compile the C files into a static library bound to Rust
+    println!("cargo:rustc-link-lib=SDL2");
+
     cc::Build::new()
         .file("../src/engine/ft2_api.c")
-        // NOTE: We will add ft2_replayer.c, ft2_mix.c, etc. here later
-        .compile("ft2engine"); // Output will be libft2engine.a
+        .file("../src/engine/ft2_audio.c")
+        .file("../src/engine/ft2_replayer.c")
+        .file("../src/engine/ft2_structs.c")
+        .file("../src/engine/ft2_tables.c")
+        .file("../src/engine/mixer/ft2_mix.c")
+        .file("../src/engine/mixer/ft2_windowed_sinc.c")
+        .include("../src/engine")
+        .compile("ft2engine");
 
     tauri_build::build();
 }

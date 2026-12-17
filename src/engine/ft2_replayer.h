@@ -357,3 +357,18 @@ extern channel_t channel[MAX_CHANNELS];
 extern song_t song;
 extern instr_t *instr[128+4]; // (extra placeholder instruments needed)
 extern note_t *pattern[MAX_PATTERNS];
+
+typedef struct {
+    uint8_t instrNum;
+    uint8_t smpNum;
+} lastChInstr_t;
+extern lastChInstr_t lastChInstr[MAX_CHANNELS];
+
+static inline void freeSmpData(sample_t *s) {
+    if (s == NULL) return;
+    if (s->origDataPtr != NULL) {
+        free(s->origDataPtr);
+        s->origDataPtr = NULL;
+        s->dataPtr = NULL;
+    }
+}

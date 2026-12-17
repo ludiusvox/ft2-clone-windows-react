@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { toggleFullscreen } from '../utils/fullscreen';
 
 export function useHotkeys() {
   useEffect(() => {
@@ -9,7 +10,19 @@ export function useHotkeys() {
         return;
       }
 
+      // Alt + Enter: Toggle Fullscreen
+      if (e.altKey && (e.code === 'Enter' || e.key === 'Enter')) {
+        e.preventDefault();
+        toggleFullscreen();
+        return;
+      }
+
       switch (e.code) {
+        case 'F11':
+          e.preventDefault();
+          toggleFullscreen();
+          break;
+
         case 'ControlRight':
           e.preventDefault();
           invoke('start_playback'); // Play Song

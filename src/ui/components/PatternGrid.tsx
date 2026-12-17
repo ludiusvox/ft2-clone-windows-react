@@ -1,19 +1,58 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { ClipboardCopy, Scissors, ClipboardPaste } from 'lucide-react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { ClipboardCopy, Scissors, ClipboardPaste, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useAppConfig } from '../config/settings';
 
 interface Props {
   currentRow: number;
+  currentPattern: number;
+  numChannels?: number;
+  isPlaying?: boolean;
 }
 
 type CellCoord = { row: number; ch: number; col: number };
 
-type CellData = {
+export type CellData = {
   note: string;
   inst: string;
   vol: string;
   eff: string;
 };
+
+interface RawCell {
+  note: number;
+  instr: number;
+  vol: number;
+  efx: number;
+  efx_param: number;
+}
+
+export function formatNote(note: number): string {
+  if (note === 0) return '---';
+  if (note === 97) return '===';
+  if (note < 1 || note > 96) return '---';
+  const octave = Math.floor((note - 1) / 12);
+  const noteIdx = (note - 1) % 12;
+  const names = ['C-', 'C#', 'D-', 'D#', 'E-', 'F-', 'F#', 'G-', 'G#', 'A-', 'A#', 'B-'];
+  return `${names[noteIdx]}${octave}`;
+}
+
+export function formatInstr(instr: number): string {
+  if (instr === 0) return '..';
+  return instr.toString(16).toUpperCase().padStart(2, '0');
+}
+
+export function formatVol(vol: number): string {
+  if (vol === 0) return '..';
+  return vol.toString(16).toUpperCase().padStart(2, '0');
+}
+
+export function formatEfx(efx: number, efxParam: number): string {
+  if (efx === 0 && efxParam === 0) return '000';
+  const efxChar = efx.toString(16).toUpperCase();
+  const paramHex = efxParam.toString(16).toUpperCase().padStart(2, '0');
+  return `${efxChar}${paramHex}`;
+}
 
 // Piano key mapping (ZXC... for lower octave, QWE... for upper octave)
 const PIANO_KEYS: Record<string, string> = {
@@ -21,24 +60,71 @@ const PIANO_KEYS: Record<string, string> = {
   'q': 'C-5', '2': 'C#5', 'w': 'D-5', '3': 'D#5', 'e': 'E-5', 'r': 'F-5', '5': 'F#5', 't': 'G-5', '6': 'G#5', 'y': 'A-5', '7': 'A#5', 'u': 'B-5', 'i': 'C-6'
 };
 
-export function PatternGrid({ currentRow }: Props) {
+export function PatternGrid({ currentRow, currentPattern, numChannels: propNumChannels, isPlaying = false }: Props) {
   const [config] = useAppConfig();
-  const maxChannels = config.maxChannels;
-  const channels = Array.from({ length: maxChannels }, (_, i) => i);
+
+  // Support up to 32 channels or config setting
+  const totalChannelsCount = Math.min(32, Math.max(propNumChannels || 8, config.maxChannels, 8));
+  const channels = Array.from({ length: totalChannelsCount }, (_, i) => i);
   const channelWidthClass = config.showVolumeColumn ? 'w-[140px]' : 'w-[110px]';
+  const channelWidthPx = config.showVolumeColumn ? 140 : 110;
 
-  // Render a nice viewport around the current row
-  const startRow = Math.max(0, currentRow - 16);
-  const rows = Array.from({ length: 32 }, (_, i) => startRow + i);
+  const [patternNumRows, setPatternNumRows] = useState<number>(64);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
 
-  // Dummy pattern data state (sparse map: "row-ch" -> CellData)
-  const [patternData, setPatternData] = useState<Record<string, CellData>>({
-    '0-0': { note: 'C-5', inst: '05', vol: '20', eff: '000' },
-    '16-0': { note: 'C-5', inst: '05', vol: '20', eff: '000' },
-    '32-0': { note: 'C-5', inst: '05', vol: '20', eff: '000' },
-    '8-3': { note: 'C#5', inst: '07', vol: 'PF', eff: '901' },
-    '24-3': { note: 'C#5', inst: '07', vol: 'PF', eff: '901' },
-  });
+  // Render all rows in pattern
+  const rows = Array.from({ length: patternNumRows }, (_, i) => i);
+
+  const [patternData, setPatternData] = useState<Record<string, CellData>>({});
+
+  // Fetch real pattern data & num rows from Rust backend whenever currentPattern changes
+  const fetchPatternData = useCallback(async () => {
+    try {
+      const numRows = await invoke<number>('get_pattern_num_rows', { patt: currentPattern });
+      if (numRows > 0) setPatternNumRows(numRows);
+
+      const rawRows = await invoke<RawCell[][]>('get_pattern_data', { patt: currentPattern });
+      const newMap: Record<string, CellData> = {};
+      rawRows.forEach((rowCells, rIdx) => {
+        rowCells.forEach((cell, cIdx) => {
+          if (cell.note > 0 || cell.instr > 0 || cell.vol > 0 || cell.efx > 0 || cell.efx_param > 0) {
+            newMap[`${rIdx}-${cIdx}`] = {
+              note: formatNote(cell.note),
+              inst: formatInstr(cell.instr),
+              vol: formatVol(cell.vol),
+              eff: formatEfx(cell.efx, cell.efx_param)
+            };
+          }
+        });
+      });
+      setPatternData(newMap);
+    } catch (err) {
+      console.error('Failed to fetch pattern data:', err);
+    }
+  }, [currentPattern]);
+
+  useEffect(() => {
+    fetchPatternData();
+  }, [fetchPatternData, currentPattern]);
+
+  const horizontalScrollRef = useRef<HTMLDivElement>(null);
+
+  // Keep currentRow centered in pattern view during playback / navigation
+  useEffect(() => {
+    const rowEl = document.getElementById(`pattern-row-${currentRow}`);
+    if (rowEl && scrollContainerRef.current) {
+      const container = scrollContainerRef.current;
+      const rowTop = rowEl.offsetTop;
+      const rowHeight = rowEl.offsetHeight || 24;
+      const containerHeight = container.clientHeight;
+      container.scrollTop = rowTop - containerHeight / 2 + rowHeight / 2;
+    } else if (scrollContainerRef.current) {
+      const rowHeight = 24; // h-6 is 24px
+      const containerHeight = scrollContainerRef.current.clientHeight;
+      const targetScroll = currentRow * rowHeight - containerHeight / 2 + rowHeight / 2;
+      scrollContainerRef.current.scrollTop = Math.max(0, targetScroll);
+    }
+  }, [currentRow]);
 
   // Editor State
   const [cursor, setCursor] = useState<CellCoord>({ row: 0, ch: 0, col: 0 });
@@ -47,19 +133,59 @@ export function PatternGrid({ currentRow }: Props) {
   const [isDragging, setIsDragging] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
 
-  // Clamp cursor channel if maxChannels changes below current cursor
+  // Sync cursor to currentRow when playing
   useEffect(() => {
-    setCursor(c => ({ ...c, ch: Math.min(c.ch, maxChannels - 1) }));
-  }, [maxChannels]);
+    if (isPlaying) {
+      setCursor(c => ({ ...c, row: currentRow }));
+    }
+  }, [currentRow, isPlaying]);
+
+  // Auto-scroll vertically when cursor.row moves off-screen
+  useEffect(() => {
+    if (!scrollContainerRef.current) return;
+    const container = scrollContainerRef.current;
+    const rowHeight = 24; // h-6 is 24px
+    const targetTop = cursor.row * rowHeight;
+    const targetBottom = targetTop + rowHeight;
+
+    if (targetTop < container.scrollTop) {
+      container.scrollTop = targetTop;
+    } else if (targetBottom > container.scrollTop + container.clientHeight) {
+      container.scrollTop = targetBottom - container.clientHeight;
+    }
+  }, [cursor.row]);
+
+  useEffect(() => {
+    setCursor(c => ({ ...c, ch: Math.min(c.ch, totalChannelsCount - 1) }));
+  }, [totalChannelsCount]);
+
+  // Auto-scroll horizontally when cursor.ch moves off-screen
+  useEffect(() => {
+    if (!horizontalScrollRef.current) return;
+    const container = horizontalScrollRef.current;
+    const rowHeaderWidth = 48; // w-12 is 48px
+    const targetLeft = rowHeaderWidth + cursor.ch * channelWidthPx;
+    const targetRight = targetLeft + channelWidthPx;
+
+    if (targetLeft < container.scrollLeft + rowHeaderWidth) {
+      container.scrollLeft = Math.max(0, targetLeft - rowHeaderWidth);
+    } else if (targetRight > container.scrollLeft + container.clientWidth) {
+      container.scrollLeft = targetRight - container.clientWidth;
+    }
+  }, [cursor.ch, channelWidthPx]);
+
+  const scrollToChannel = (chIdx: number) => {
+    if (!horizontalScrollRef.current) return;
+    const rowHeaderWidth = 48;
+    horizontalScrollRef.current.scrollLeft = chIdx * channelWidthPx;
+  };
 
   // Keyboard Edit Handling
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
-    // Ignore if typing in a generic input box outside the grid
     if (document.activeElement?.tagName === 'INPUT') return;
 
-    // Navigation
     if (e.key === 'ArrowUp') setCursor(c => ({ ...c, row: Math.max(0, c.row - 1) }));
-    if (e.key === 'ArrowDown') setCursor(c => ({ ...c, row: Math.min(63, c.row + 1) }));
+    if (e.key === 'ArrowDown') setCursor(c => ({ ...c, row: Math.min(patternNumRows - 1, c.row + 1) }));
     if (e.key === 'ArrowLeft') {
       setCursor(c => {
         if (c.col > 0) return { ...c, col: c.col - 1 };
@@ -70,18 +196,16 @@ export function PatternGrid({ currentRow }: Props) {
     if (e.key === 'ArrowRight') {
       setCursor(c => {
         if (c.col < 3) return { ...c, col: c.col + 1 };
-        if (c.ch < maxChannels - 1) return { ...c, ch: c.ch + 1, col: 0 };
+        if (c.ch < totalChannelsCount - 1) return { ...c, ch: c.ch + 1, col: 0 };
         return c;
       });
     }
 
-    // Editing Logic
     const key = e.key.toLowerCase();
     const cellKey = `${cursor.row}-${cursor.ch}`;
     const cell = patternData[cellKey] || { note: '---', inst: '..', vol: '..', eff: '000' };
     let edited = false;
 
-    // Delete
     if (e.key === 'Delete') {
       if (cursor.col === 0) cell.note = '===';
       if (cursor.col === 1) cell.inst = '==';
@@ -90,34 +214,62 @@ export function PatternGrid({ currentRow }: Props) {
       edited = true;
     }
 
-    // Note Entry (Column 0)
     if (cursor.col === 0 && PIANO_KEYS[key]) {
       cell.note = PIANO_KEYS[key];
       edited = true;
     }
 
-    // Hex Entry (Columns 1, 2, 3)
     if (cursor.col > 0 && /^[0-9a-f]$/i.test(key)) {
       const hex = key.toUpperCase();
-      if (cursor.col === 1) cell.inst = (cell.inst.includes('.') ? '0' : cell.inst[1]) + hex; // Shift left
+      if (cursor.col === 1) cell.inst = (cell.inst.includes('.') ? '0' : cell.inst[1]) + hex;
       if (cursor.col === 2) cell.vol = (cell.vol.includes('.') ? '0' : cell.vol[1]) + hex;
-      if (cursor.col === 3) cell.eff = cell.eff.substring(1) + hex; // Shift 3 chars left
+      if (cursor.col === 3) cell.eff = cell.eff.substring(1) + hex;
       edited = true;
     }
 
     if (edited) {
       setPatternData(prev => ({ ...prev, [cellKey]: { ...cell } }));
-      // Auto-step down
-      setCursor(c => ({ ...c, row: Math.min(63, c.row + 1) }));
+
+      const noteMap: Record<string, number> = {
+        '---': 0, '===': 97
+      };
+      let rawNote = 0;
+      if (cell.note === '===') rawNote = 97;
+      else if (cell.note !== '---') {
+        const noteNames = ['C-', 'C#', 'D-', 'D#', 'E-', 'F-', 'F#', 'G-', 'G#', 'A-', 'A#', 'B-'];
+        const name = cell.note.substring(0, 2);
+        const oct = parseInt(cell.note[2]);
+        const noteIdx = noteNames.indexOf(name);
+        if (noteIdx !== -1 && !isNaN(oct)) {
+          rawNote = oct * 12 + noteIdx + 1;
+        }
+      }
+
+      const rawInst = cell.inst === '..' || cell.inst === '==' ? 0 : parseInt(cell.inst, 16);
+      const rawVol = cell.vol === '..' || cell.vol === '==' ? 0 : parseInt(cell.vol, 16);
+      const rawEff = cell.eff === '000' || cell.eff === '===' ? 0 : parseInt(cell.eff[0], 16);
+      const rawEffParam = cell.eff === '000' || cell.eff === '===' ? 0 : parseInt(cell.eff.substring(1), 16);
+
+      invoke('set_pattern_cell', {
+        patt: currentPattern,
+        row: cursor.row,
+        ch: cursor.ch,
+        note: rawNote,
+        instr: isNaN(rawInst) ? 0 : rawInst,
+        vol: isNaN(rawVol) ? 0 : rawVol,
+        efx: isNaN(rawEff) ? 0 : rawEff,
+        efxParam: isNaN(rawEffParam) ? 0 : rawEffParam
+      });
+
+      setCursor(c => ({ ...c, row: Math.min(patternNumRows - 1, c.row + 1) }));
     }
-  }, [cursor, patternData, maxChannels]);
+  }, [cursor, patternData, totalChannelsCount, patternNumRows, currentPattern]);
 
   useEffect(() => {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleKeyDown]);
 
-  // Stop dragging on global mouse up & hide context menu on global click
   useEffect(() => {
     const handleMouseUp = () => setIsDragging(false);
     const handleClick = () => setContextMenu(null);
@@ -130,10 +282,10 @@ export function PatternGrid({ currentRow }: Props) {
   }, []);
 
   const handleCellMouseDown = (e: React.MouseEvent, row: number, ch: number, col: number) => {
-    if (e.button === 0) { // Left click
-      setCursor({ row, ch, col }); // Set typing cursor
+    if (e.button === 0) {
+      setCursor({ row, ch, col });
       setSelStart({ row, ch, col });
-      setSelEnd({ row, ch, col }); // Reset drag end to EXACTLY the start cell
+      setSelEnd({ row, ch, col });
       setIsDragging(true);
       setContextMenu(null);
     }
@@ -141,8 +293,6 @@ export function PatternGrid({ currentRow }: Props) {
 
   const handleCellMouseEnter = (row: number, ch: number, col: number) => {
     if (isDragging) {
-      // ONLY update the drag end. If the mouse just clicked but didn't drag,
-      // selStart and selEnd remain exactly equal, which means only 1 row is highlighted.
       setSelEnd({ row, ch, col });
     }
   };
@@ -153,8 +303,7 @@ export function PatternGrid({ currentRow }: Props) {
   };
 
   const performAction = (action: string) => {
-    setContextMenu(null); // Hide menu
-
+    setContextMenu(null);
     if (!selStart || !selEnd) return;
 
     const minRow = Math.min(selStart.row, selEnd.row);
@@ -167,7 +316,6 @@ export function PatternGrid({ currentRow }: Props) {
     setPatternData(prev => {
       const next = { ...prev };
 
-      // Generate a clipboard representation
       if (action === 'Cut' || action === 'Copy') {
         const clip: any[] = [];
         for (let r = minRow; r <= maxRow; r++) {
@@ -176,7 +324,6 @@ export function PatternGrid({ currentRow }: Props) {
             const ch = Math.floor(c / 4);
             const col = c % 4;
             const cellKey = `${r}-${ch}`;
-            // If cell exists copy it, else copy default empty data
             const cell = next[cellKey] ? { ...next[cellKey] } : { note: '---', inst: '..', vol: '..', eff: '000' };
 
             if (col === 0) rowData.push(cell.note);
@@ -201,14 +348,13 @@ export function PatternGrid({ currentRow }: Props) {
         const clip = (window as any).__ft2_clipboard;
         if (!clip) return prev;
 
-        // Paste starting at the top-left of the current selection box
         for (let r = 0; r < clip.length; r++) {
           const targetRow = minRow + r;
-          if (targetRow > 63) break; // Don't overflow pattern
+          if (targetRow > patternNumRows - 1) break;
 
           for (let c = 0; c < clip[r].length; c++) {
             const targetAbsCol = minCol + c;
-            if (targetAbsCol > maxChannels * 4 - 1) break; // Don't overflow channels
+            if (targetAbsCol > totalChannelsCount * 4 - 1) break;
 
             const ch = Math.floor(targetAbsCol / 4);
             const col = targetAbsCol % 4;
@@ -233,7 +379,6 @@ export function PatternGrid({ currentRow }: Props) {
     const minRow = Math.min(selStart.row, selEnd.row);
     const maxRow = Math.max(selStart.row, selEnd.row);
 
-    // Calculate absolute column index horizontally across all channels
     const absStartCol = selStart.ch * 4 + selStart.col;
     const absEndCol = selEnd.ch * 4 + selEnd.col;
     const minCol = Math.min(absStartCol, absEndCol);
@@ -253,11 +398,15 @@ export function PatternGrid({ currentRow }: Props) {
     else if (selected) bg = 'bg-accent/40 text-white rounded-sm';
 
     let displayText = text;
-    // Fix issue where deleting left a weird equal sign or nothing
     if (!displayText) {
-        if (col === 0) displayText = '---';
-        else if (col === 1 || col === 2) displayText = '..';
-        else if (col === 3) displayText = '000';
+      if (col === 0) displayText = '---';
+      else if (col === 1 || col === 2) displayText = '..';
+      else if (col === 3) displayText = '000';
+    }
+
+    if (!config.showZeroes) {
+      if (displayText === '..') displayText = '  ';
+      else if (displayText === '000') displayText = '   ';
     }
 
     return (
@@ -297,8 +446,60 @@ export function PatternGrid({ currentRow }: Props) {
   };
 
   return (
-    <div className="flex-1 flex flex-col bg-bg overflow-hidden p-4 relative" onContextMenu={handleContextMenu}>
-      {/* Custom Context Menu */}
+    <div className="flex-1 flex flex-col bg-bg overflow-hidden p-3 gap-2 relative" onContextMenu={handleContextMenu}>
+      {/* Top Channel Bank Navigation Bar */}
+      <div className="flex items-center justify-between bg-panel border border-border px-2 py-1 rounded text-xs select-none">
+        <div className="flex items-center gap-1">
+          <span className="text-textDim font-bold text-[10px] uppercase tracking-wider mr-1">Channel Bank:</span>
+          <button
+            className="modern-btn text-[11px] !px-2 !py-0.5"
+            onClick={() => scrollToChannel(0)}
+          >
+            Ch 1-8
+          </button>
+          <button
+            className="modern-btn text-[11px] !px-2 !py-0.5"
+            onClick={() => scrollToChannel(8)}
+          >
+            Ch 9-16
+          </button>
+          {totalChannelsCount > 16 && (
+            <button
+              className="modern-btn text-[11px] !px-2 !py-0.5"
+              onClick={() => scrollToChannel(16)}
+            >
+              Ch 17-24
+            </button>
+          )}
+          {totalChannelsCount > 24 && (
+            <button
+              className="modern-btn text-[11px] !px-2 !py-0.5"
+              onClick={() => scrollToChannel(24)}
+            >
+              Ch 25-32
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1 font-mono text-[11px]">
+          <button
+            className="modern-btn !p-1 flex items-center gap-0.5"
+            onClick={() => scrollToChannel(Math.max(0, cursor.ch - 8))}
+            title="Jump 8 Channels Left"
+          >
+            <ChevronLeft size={12} /> Prev 8
+          </button>
+          <button
+            className="modern-btn !p-1 flex items-center gap-0.5"
+            onClick={() => scrollToChannel(Math.min(totalChannelsCount - 1, cursor.ch + 8))}
+            title="Jump 8 Channels Right"
+          >
+            Next 8 <ChevronRight size={12} />
+          </button>
+          <span className="text-textDim ml-2">Total Channels: <strong className="text-accent">{totalChannelsCount}</strong></span>
+        </div>
+      </div>
+
       {contextMenu && (
         <div
           className="fixed z-50 bg-panel border border-border shadow-2xl rounded-md flex flex-col py-1 text-sm text-text font-sans"
@@ -316,43 +517,49 @@ export function PatternGrid({ currentRow }: Props) {
         </div>
       )}
 
-      <div className="modern-panel flex-1 flex flex-col overflow-hidden">
-        {/* Scrollable Container for Header & Grid */}
-        <div className="flex-1 flex flex-col overflow-x-auto">
+      <div className="modern-panel flex-1 min-h-0 flex flex-col overflow-hidden">
+        <div ref={horizontalScrollRef} className="flex-1 min-h-0 flex flex-col overflow-x-auto">
           {/* Grid Header */}
-          <div className="flex bg-panel border-b border-border h-8 items-center text-xs font-bold text-textDim uppercase tracking-wider min-w-max">
+          <div className="flex bg-panel border-b border-border h-8 items-center text-xs font-bold text-textDim uppercase tracking-wider min-w-max shrink-0">
             <div className="w-12 text-center border-r border-border shrink-0">Row</div>
             {channels.map(ch => (
               <div key={ch} className={`${channelWidthClass} shrink-0 text-center border-r border-border last:border-0`}>
-                Channel {ch + 1}
+                {config.channelNumbering ? `Channel ${ch + 1}` : `Ch ${ch + 1}`}
               </div>
             ))}
           </div>
 
           {/* Grid Content */}
-          <div className="flex-1 flex flex-col font-mono text-sm select-none overflow-y-auto min-w-max">
+          <div
+            ref={scrollContainerRef}
+            className="flex-1 min-h-0 flex flex-col font-mono text-sm select-none overflow-y-auto min-w-max relative"
+          >
             {rows.map((row) => {
-              const rowHex = row.toString(16).toUpperCase().padStart(2, '0');
+              const displayRow = config.hexLineNumbers
+                ? row.toString(16).toUpperCase().padStart(2, '0')
+                : row.toString(10).padStart(2, '0');
               const isHighlighted = row === currentRow;
               const isBeat = row % 4 === 0;
               const isMeasure = row % 16 === 0;
 
               let bgClass = 'bg-bg';
-              if (isHighlighted) bgClass = 'bg-rowCurrent';
+              if (isHighlighted) bgClass = 'bg-accent/25 border-y border-accent/60 font-bold shadow-sm';
               else if (isMeasure) bgClass = 'bg-rowHighlight';
               else if (isBeat) bgClass = 'bg-panel';
 
               return (
-                <div key={row} className={`flex h-6 items-center ${bgClass} ${isMeasure ? 'border-t border-border' : ''}`}>
-                  {/* Row Number */}
-                  <div className={`w-12 h-full text-center flex items-center justify-center border-r border-border shrink-0 ${isHighlighted ? 'text-white font-bold' : 'text-textDim'}`}>
-                    {rowHex}
+                <div
+                  key={row}
+                  id={`pattern-row-${row}`}
+                  className={`flex h-6 items-center ${bgClass} ${isMeasure && !isHighlighted ? 'border-t border-border' : ''}`}
+                >
+                  <div className={`w-12 h-full text-center flex items-center justify-center border-r border-border shrink-0 ${isHighlighted ? 'text-white font-bold bg-accent' : 'text-textDim'}`}>
+                    {displayRow}
                   </div>
 
-                  {/* Channels */}
                   {channels.map(ch => (
                     <div key={ch} className={`${channelWidthClass} shrink-0 h-full flex items-center border-r border-border px-2 last:border-0`}>
-                      {renderCell(ch, rowHex, row)}
+                      {renderCell(ch, displayRow, row)}
                     </div>
                   ))}
                 </div>

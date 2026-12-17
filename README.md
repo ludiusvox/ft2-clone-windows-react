@@ -1,4 +1,4 @@
-# FT2 Clone (Windows + React)
+# Vox Tracker on FT2
 
 A modern reimagining of Fasttracker II, originally ported to C and SDL by 8bitbubsy, now wrapped in a modern React + Tauri v2 interface.
 

@@ -1,32 +1,189 @@
-use std::ffi::c_int;
+use std::ffi::{c_char, c_int};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::Emitter;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use midir::{MidiInput, MidiInputConnection};
 
-// --- Bindings to our C Engine (`src/engine/ft2_api.c`) ---
-extern "C" {
-    fn ft2_api_init(sampleRate: c_int) -> c_int;
-    fn ft2_api_play();
-    fn ft2_api_stop();
-    fn ft2_api_tick();
-    fn ft2_api_get_sync_state(outState: *mut Ft2SyncState);
-}
+static HAS_AUDIO: AtomicBool = AtomicBool::new(false);
+static RENDER_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-// Ensure this matches the C struct EXACTLY
 #[repr(C)]
-#[derive(Clone, Copy, Serialize)]
-struct Ft2SyncState {
-    song_pos: i32,
-    pattern_row: i32,
-    tick: i32,
-    speed: i32,
-    bpm: i32,
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Ft2SyncState {
+    pub song_pos: i32,
+    pub pattern_row: i32,
+    pub tick: i32,
+    pub speed: i32,
+    pub bpm: i32,
+    pub num_channels: i32,
+    pub num_orders: i32,
+    pub num_patterns: i32,
+    pub num_instruments: i32,
+    pub is_playing: bool,
+    pub current_pattern: i32,
+    pub global_volume: i32,
+    pub repeat_start: i32,
+    pub playback_time_seconds: f64,
 }
 
-// --- Tauri Commands (Exposed to React) ---
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct ModuleInfo {
+    pub name: String,
+    pub song_length: i32,
+    pub num_channels: i32,
+    pub num_patterns: i32,
+    pub num_instruments: i32,
+    pub orders: Vec<u8>,
+    pub instrument_names: Vec<String>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, Default)]
+pub struct Ft2PatternCell {
+    pub note: u8,
+    pub instr: u8,
+    pub vol: u8,
+    pub efx: u8,
+    pub efx_param: u8,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct FileEntryInfo {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct DirectoryResult {
+    pub current_path: String,
+    pub parent_path: Option<String>,
+    pub entries: Vec<FileEntryInfo>,
+}
+
+extern "C" {
+    fn ft2_api_init(sample_rate: c_int) -> c_int;
+    fn ft2_api_load_module(data: *const u8, length: usize) -> c_int;
+    fn ft2_api_play();
+    fn ft2_api_play_pattern();
+    fn ft2_api_pause();
+    fn ft2_api_stop();
+    fn ft2_api_set_position(song_pos: c_int, row: c_int);
+    fn ft2_api_render_interleaved(buffer: *mut f32, num_frames: c_int);
+    fn ft2_api_set_interpolation(interpolation_type: c_int);
+    #[allow(dead_code)]
+    fn ft2_api_tick();
+    fn ft2_api_get_sync_state(out_state: *mut Ft2SyncState);
+    fn ft2_api_get_module_name(out_name: *mut c_char, max_len: usize);
+    fn ft2_api_get_instrument_name(inst_num: c_int, out_name: *mut c_char, max_len: usize);
+    fn ft2_api_get_sample_name(inst_num: c_int, smp_num: c_int, out_name: *mut c_char, max_len: usize);
+    fn ft2_api_get_sample_length(inst_num: c_int, smp_num: c_int) -> c_int;
+    fn ft2_api_get_sample_data(inst_num: c_int, smp_num: c_int, out_buffer: *mut i8, max_samples: c_int) -> c_int;
+    fn ft2_api_get_orders(out_orders: *mut u8, max_orders: c_int);
+    fn ft2_api_get_pattern_cell(patt: c_int, row: c_int, ch: c_int, cell: *mut Ft2PatternCell) -> c_int;
+    fn ft2_api_set_pattern_cell(patt: c_int, row: c_int, ch: c_int, note: u8, instr: u8, vol: u8, efx: u8, efx_param: u8) -> c_int;
+    fn ft2_api_get_pattern_num_rows(patt: c_int) -> c_int;
+    fn ft2_api_set_pattern_num_rows(patt: c_int, num_rows: c_int);
+    fn ft2_api_expand_pattern(patt: c_int);
+    fn ft2_api_shrink_pattern(patt: c_int);
+    fn ft2_api_set_bpm(bpm: c_int);
+    fn ft2_api_set_speed(speed: c_int);
+    fn ft2_api_set_song_length(len: c_int);
+    fn ft2_api_set_repeat_start(repstart: c_int);
+    fn ft2_api_get_repeat_start() -> c_int;
+    fn ft2_api_set_global_volume(vol: c_int);
+    fn ft2_api_get_global_volume() -> c_int;
+    fn ft2_api_insert_order(pos: c_int);
+    fn ft2_api_delete_order(pos: c_int);
+    fn ft2_api_set_order_pattern(pos: c_int, patt: u8);
+    fn ft2_api_set_sample_loop(inst_num: c_int, smp_num: c_int, loop_type: u8, loop_start: i32, loop_length: i32) -> c_int;
+    fn ft2_api_get_sample_info(inst_num: c_int, smp_num: c_int, out_info: *mut Ft2SampleInfo) -> c_int;
+    fn ft2_api_trim_sample(inst_num: c_int, smp_num: c_int, start_sample: i32, end_sample: i32) -> c_int;
+    fn ft2_api_normalize_sample(inst_num: c_int, smp_num: c_int) -> c_int;
+    fn ft2_api_trigger_note(ch: c_int, note: u8, inst_num: u8, vol: u8);
+    fn ft2_api_note_off(ch: c_int);
+    fn ft2_api_get_sample_position(ch: c_int) -> c_int;
+    fn ft2_api_set_channel_mute(ch: c_int, mute: bool);
+    fn ft2_api_get_channel_mute(ch: c_int) -> bool;
+    fn ft2_api_toggle_channel_mute(ch: c_int);
+    fn ft2_api_get_channel_mutes(out_mutes: *mut bool, max_ch: c_int);
+    fn ft2_api_get_envelope(inst_num: c_int, env_type: c_int, out_env: *mut Ft2Envelope) -> c_int;
+    fn ft2_api_set_envelope(inst_num: c_int, env_type: c_int, in_env: *const Ft2Envelope) -> c_int;
+    fn ft2_api_get_instrument_params(inst_num: c_int, out_params: *mut Ft2InstrumentParams) -> c_int;
+    fn ft2_api_set_instrument_params(inst_num: c_int, in_params: *const Ft2InstrumentParams) -> c_int;
+    fn ft2_api_get_scopes(out_scopes: *mut Ft2ScopeChannel, max_channels: c_int);
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, Default)]
+pub struct Ft2SampleInfo {
+    pub length: i32,
+    pub loop_type: u8,
+    pub loop_start: i32,
+    pub loop_length: i32,
+    pub volume: u8,
+    pub fine_tune: i8,
+    pub relative_note: i8,
+    pub is_16bit: u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, Default)]
+pub struct Ft2Envelope {
+    pub flags: u8,
+    pub num_points: u8,
+    pub sustain_point: u8,
+    pub loop_start: u8,
+    pub loop_end: u8,
+    pub points: [[i16; 2]; 12],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, Default)]
+pub struct Ft2InstrumentParams {
+    pub volume: i32,
+    pub panning: i32,
+    pub finetune: i32,
+    pub relative_note: i32,
+    pub fadeout: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, Default)]
+pub struct Ft2ScopeChannel {
+    pub active: u8,
+    pub volume: u8,
+    pub waveform: [i8; 32],
+}
+
+struct AudioState {
+    _stream: Option<cpal::Stream>,
+}
+
+struct MidiState {
+    _conn: Option<MidiInputConnection<()>>,
+}
+
+// --- Tauri Commands ---
 #[tauri::command]
 fn start_playback() {
     unsafe { ft2_api_play(); }
+}
+
+#[tauri::command]
+fn play_pattern() {
+    unsafe { ft2_api_play_pattern(); }
+}
+
+#[tauri::command]
+fn pause_playback() {
+    unsafe { ft2_api_pause(); }
 }
 
 #[tauri::command]
@@ -34,32 +191,579 @@ fn stop_playback() {
     unsafe { ft2_api_stop(); }
 }
 
+#[tauri::command]
+fn set_playback_position(song_pos: i32, row: i32) {
+    unsafe { ft2_api_set_position(song_pos, row); }
+}
+
+#[tauri::command]
+fn load_module_file(path: String) -> Result<ModuleInfo, String> {
+    let bytes = fs::read(&path).map_err(|e| format!("Failed to read file {}: {}", path, e))?;
+    let res = unsafe { ft2_api_load_module(bytes.as_ptr(), bytes.len()) };
+    if res == 0 {
+        Ok(get_module_info())
+    } else {
+        Err("Failed to parse module file".to_string())
+    }
+}
+
+#[tauri::command]
+fn load_module_bytes(data: Vec<u8>) -> Result<ModuleInfo, String> {
+    let res = unsafe { ft2_api_load_module(data.as_ptr(), data.len()) };
+    if res == 0 {
+        Ok(get_module_info())
+    } else {
+        Err("Failed to parse module data".to_string())
+    }
+}
+
+#[tauri::command]
+fn get_module_info() -> ModuleInfo {
+    let mut name_buf = [0u8; 128];
+    unsafe { ft2_api_get_module_name(name_buf.as_mut_ptr() as *mut c_char, name_buf.len()); }
+    let name_str = std::ffi::CStr::from_bytes_until_nul(&name_buf)
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+
+    let mut state = Ft2SyncState {
+        song_pos: 0, pattern_row: 0, tick: 0, speed: 6, bpm: 125,
+        num_channels: 8, num_orders: 1, num_patterns: 256, num_instruments: 128, is_playing: false, current_pattern: 0,
+        global_volume: 64, repeat_start: 0, playback_time_seconds: 0.0
+    };
+    unsafe { ft2_api_get_sync_state(&mut state); }
+
+    let mut orders_buf = [0u8; 256];
+    unsafe { ft2_api_get_orders(orders_buf.as_mut_ptr(), 256); }
+
+    let mut instrument_names = Vec::with_capacity(128);
+    for i in 1..=128 {
+        let mut inst_buf = [0u8; 64];
+        unsafe { ft2_api_get_instrument_name(i, inst_buf.as_mut_ptr() as *mut c_char, inst_buf.len()); }
+        let inst_str = std::ffi::CStr::from_bytes_until_nul(&inst_buf)
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
+        instrument_names.push(inst_str);
+    }
+
+    ModuleInfo {
+        name: name_str,
+        song_length: state.num_orders,
+        num_channels: state.num_channels,
+        num_patterns: state.num_patterns,
+        num_instruments: state.num_instruments,
+        orders: orders_buf[..state.num_orders as usize].to_vec(),
+        instrument_names,
+    }
+}
+
+#[tauri::command]
+fn get_sample_waveform(inst_num: i32, smp_num: i32, max_samples: i32) -> Vec<i8> {
+    let limit = if max_samples <= 0 { 2048 } else { max_samples.min(10000) };
+    let mut buf = vec![0i8; limit as usize];
+    let count = unsafe { ft2_api_get_sample_data(inst_num, smp_num, buf.as_mut_ptr(), limit) };
+    if count > 0 {
+        buf.truncate(count as usize);
+        buf
+    } else {
+        Vec::new()
+    }
+}
+
+#[tauri::command]
+fn get_sync_state() -> Ft2SyncState {
+    let mut state = Ft2SyncState {
+        song_pos: 0, pattern_row: 0, tick: 0, speed: 6, bpm: 125,
+        num_channels: 8, num_orders: 1, num_patterns: 256, num_instruments: 128, is_playing: false, current_pattern: 0,
+        global_volume: 64, repeat_start: 0, playback_time_seconds: 0.0
+    };
+    unsafe { ft2_api_get_sync_state(&mut state); }
+    state
+}
+
+#[tauri::command]
+fn get_pattern_cell(patt: i32, row: i32, ch: i32) -> Ft2PatternCell {
+    let mut cell = Ft2PatternCell::default();
+    unsafe { ft2_api_get_pattern_cell(patt, row, ch, &mut cell); }
+    cell
+}
+
+#[tauri::command]
+fn set_pattern_cell(patt: i32, row: i32, ch: i32, note: u8, instr: u8, vol: u8, efx: u8, efx_param: u8) -> bool {
+    let res = unsafe { ft2_api_set_pattern_cell(patt, row, ch, note, instr, vol, efx, efx_param) };
+    res == 0
+}
+
+#[tauri::command]
+fn get_pattern_data(patt: i32) -> Vec<Vec<Ft2PatternCell>> {
+    let num_rows = unsafe { ft2_api_get_pattern_num_rows(patt) };
+    let mut rows = Vec::with_capacity(num_rows as usize);
+
+    for r in 0..num_rows {
+        let mut row_cells = Vec::with_capacity(32);
+        for c in 0..32 {
+            let mut cell = Ft2PatternCell::default();
+            unsafe { ft2_api_get_pattern_cell(patt, r, c, &mut cell); }
+            row_cells.push(cell);
+        }
+        rows.push(row_cells);
+    }
+    rows
+}
+
+#[tauri::command]
+fn get_pattern_num_rows(patt: i32) -> i32 {
+    unsafe { ft2_api_get_pattern_num_rows(patt) }
+}
+
+#[tauri::command]
+fn set_pattern_num_rows(patt: i32, num_rows: i32) {
+    unsafe { ft2_api_set_pattern_num_rows(patt, num_rows); }
+}
+
+#[tauri::command]
+fn set_sample_loop(inst_num: i32, smp_num: i32, loop_type: u8, loop_start: i32, loop_length: i32) -> bool {
+    let res = unsafe { ft2_api_set_sample_loop(inst_num, smp_num, loop_type, loop_start, loop_length) };
+    res == 0
+}
+
+#[tauri::command]
+fn trim_sample(inst_num: i32, smp_num: i32, start_sample: i32, end_sample: i32) -> bool {
+    let res = unsafe { ft2_api_trim_sample(inst_num, smp_num, start_sample, end_sample) };
+    res == 0
+}
+
+#[tauri::command]
+fn normalize_sample(inst_num: i32, smp_num: i32) -> bool {
+    let res = unsafe { ft2_api_normalize_sample(inst_num, smp_num) };
+    res == 0
+}
+
+#[tauri::command]
+fn trigger_note(ch: i32, note: u8, inst_num: u8, vol: u8) {
+    unsafe { ft2_api_trigger_note(ch, note, inst_num, vol); }
+}
+
+#[tauri::command]
+fn note_off(ch: i32) {
+    unsafe { ft2_api_note_off(ch); }
+}
+
+#[tauri::command]
+fn get_sample_playback_position(ch: i32) -> i32 {
+    unsafe { ft2_api_get_sample_position(ch) }
+}
+
+#[tauri::command]
+fn toggle_channel_mute(ch: i32) -> bool {
+    unsafe {
+        ft2_api_toggle_channel_mute(ch);
+        ft2_api_get_channel_mute(ch)
+    }
+}
+
+#[tauri::command]
+fn set_channel_mute(ch: i32, mute: bool) -> bool {
+    unsafe {
+        ft2_api_set_channel_mute(ch, mute);
+        ft2_api_get_channel_mute(ch)
+    }
+}
+
+#[tauri::command]
+fn get_channel_mutes() -> Vec<bool> {
+    let mut mutes = vec![false; 32];
+    unsafe { ft2_api_get_channel_mutes(mutes.as_mut_ptr(), 32); }
+    mutes
+}
+
+#[tauri::command]
+fn get_sample_info(inst_num: i32, smp_num: i32) -> Ft2SampleInfo {
+    let mut info = Ft2SampleInfo::default();
+    unsafe { ft2_api_get_sample_info(inst_num, smp_num, &mut info); }
+    info
+}
+
+#[tauri::command]
+fn get_envelope(inst_num: i32, env_type: i32) -> Ft2Envelope {
+    let mut env = Ft2Envelope::default();
+    unsafe { ft2_api_get_envelope(inst_num, env_type, &mut env); }
+    env
+}
+
+#[tauri::command]
+fn set_envelope(inst_num: i32, env_type: i32, env: Ft2Envelope) -> bool {
+    let res = unsafe { ft2_api_set_envelope(inst_num, env_type, &env) };
+    res == 0
+}
+
+#[tauri::command]
+fn get_instrument_params(inst_num: i32) -> Ft2InstrumentParams {
+    let mut params = Ft2InstrumentParams::default();
+    unsafe { ft2_api_get_instrument_params(inst_num, &mut params); }
+    params
+}
+
+#[tauri::command]
+fn set_instrument_params(inst_num: i32, params: Ft2InstrumentParams) -> bool {
+    let res = unsafe { ft2_api_set_instrument_params(inst_num, &params) };
+    res == 0
+}
+
+#[tauri::command]
+fn get_scopes() -> Vec<Ft2ScopeChannel> {
+    let mut buf = [Ft2ScopeChannel::default(); 32];
+    unsafe { ft2_api_get_scopes(buf.as_mut_ptr(), 32); }
+    buf.to_vec()
+}
+
+#[tauri::command]
+fn set_interpolation(interpolation_type: i32) {
+    unsafe { ft2_api_set_interpolation(interpolation_type); }
+}
+
+#[tauri::command]
+fn set_bpm(bpm: i32) {
+    unsafe { ft2_api_set_bpm(bpm); }
+}
+
+#[tauri::command]
+fn set_speed(speed: i32) {
+    unsafe { ft2_api_set_speed(speed); }
+}
+
+#[tauri::command]
+fn set_song_length(len: i32) {
+    unsafe { ft2_api_set_song_length(len); }
+}
+
+#[tauri::command]
+fn set_repeat_start(repstart: i32) {
+    unsafe { ft2_api_set_repeat_start(repstart); }
+}
+
+#[tauri::command]
+fn get_repeat_start() -> i32 {
+    unsafe { ft2_api_get_repeat_start() }
+}
+
+#[tauri::command]
+fn set_global_volume(vol: i32) {
+    unsafe { ft2_api_set_global_volume(vol); }
+}
+
+#[tauri::command]
+fn get_global_volume() -> i32 {
+    unsafe { ft2_api_get_global_volume() }
+}
+
+#[tauri::command]
+fn insert_order(pos: i32) {
+    unsafe { ft2_api_insert_order(pos); }
+}
+
+#[tauri::command]
+fn delete_order(pos: i32) {
+    unsafe { ft2_api_delete_order(pos); }
+}
+
+#[tauri::command]
+fn set_order_pattern(pos: i32, patt: u8) {
+    unsafe { ft2_api_set_order_pattern(pos, patt); }
+}
+
+#[tauri::command]
+fn expand_pattern(patt: i32) {
+    unsafe { ft2_api_expand_pattern(patt); }
+}
+
+#[tauri::command]
+fn shrink_pattern(patt: i32) {
+    unsafe { ft2_api_shrink_pattern(patt); }
+}
+
+#[tauri::command]
+fn get_sample_name(inst_num: i32, smp_num: i32) -> String {
+    let mut buf = [0u8; 64];
+    unsafe { ft2_api_get_sample_name(inst_num, smp_num, buf.as_mut_ptr() as *mut c_char, buf.len()); }
+    std::ffi::CStr::from_bytes_until_nul(&buf)
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn get_sample_length(inst_num: i32, smp_num: i32) -> i32 {
+    unsafe { ft2_api_get_sample_length(inst_num, smp_num) }
+}
+
+#[tauri::command]
+fn get_audio_devices() -> Vec<String> {
+    let host = cpal::default_host();
+    let mut devices = Vec::new();
+    if let Ok(output_devices) = host.output_devices() {
+        for dev in output_devices {
+            if let Ok(name) = dev.name() {
+                devices.push(name);
+            }
+        }
+    }
+    devices
+}
+
+#[tauri::command]
+fn get_midi_input_devices() -> Vec<String> {
+    let mut names = Vec::new();
+    if let Ok(midi_in) = MidiInput::new("FT2 Clone Input") {
+        for port in midi_in.ports() {
+            if let Ok(name) = midi_in.port_name(&port) {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
+fn clean_path_buf(path: &Path) -> String {
+    let s = path.to_string_lossy().to_string();
+    #[cfg(target_os = "windows")]
+    if let Some(stripped) = s.strip_prefix(r"\\?\") {
+        return stripped.to_string();
+    }
+    s
+}
+
+fn resolve_path(dir_path: &str) -> Result<PathBuf, String> {
+    let target = if dir_path.trim().is_empty() || dir_path == "." {
+        std::env::current_dir().map_err(|e| format!("Failed to get current dir: {}", e))?
+    } else {
+        PathBuf::from(dir_path)
+    };
+
+    let canonical = fs::canonicalize(&target).unwrap_or(target);
+    Ok(canonical)
+}
+
+#[tauri::command]
+fn list_directory(dir_path: String) -> Result<DirectoryResult, String> {
+    let target = resolve_path(&dir_path)?;
+
+    let entries_dir = fs::read_dir(&target).map_err(|e| format!("Error reading directory {}: {}", target.display(), e))?;
+    let mut entries = Vec::new();
+
+    for entry in entries_dir.flatten() {
+        let meta = entry.metadata().ok();
+        let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+        let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        let name = entry.file_name().to_string_lossy().to_string();
+        let path = clean_path_buf(&entry.path());
+
+        entries.push(FileEntryInfo { name, path, is_dir, size });
+    }
+
+    entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+
+    let parent_path = target.parent().map(|p| clean_path_buf(p));
+    let current_path = clean_path_buf(&target);
+
+    Ok(DirectoryResult {
+        current_path,
+        parent_path,
+        entries,
+    })
+}
+
+#[tauri::command]
+fn create_directory(parent_path: String, name: String) -> Result<String, String> {
+    if name.trim().is_empty() {
+        return Err("Directory name cannot be empty".to_string());
+    }
+    let parent = resolve_path(&parent_path)?;
+    let new_dir = parent.join(name.trim());
+    fs::create_dir_all(&new_dir).map_err(|e| format!("Failed to create directory: {}", e))?;
+    Ok(clean_path_buf(&new_dir))
+}
+
+#[tauri::command]
+fn delete_entry(path: String) -> Result<bool, String> {
+    let p = Path::new(&path);
+    if !p.exists() {
+        return Err("File or directory does not exist".to_string());
+    }
+    if p.is_dir() {
+        fs::remove_dir_all(p).map_err(|e| format!("Failed to delete directory: {}", e))?;
+    } else {
+        fs::remove_file(p).map_err(|e| format!("Failed to delete file: {}", e))?;
+    }
+    Ok(true)
+}
+
+#[tauri::command]
+fn rename_entry(old_path: String, new_path: String) -> Result<bool, String> {
+    let old_p = Path::new(&old_path);
+    let new_p = Path::new(&new_path);
+    if !old_p.exists() {
+        return Err("Source file/folder does not exist".to_string());
+    }
+    fs::rename(old_p, new_p).map_err(|e| format!("Failed to rename: {}", e))?;
+    Ok(true)
+}
+
+#[tauri::command]
+fn get_home_dir() -> Result<String, String> {
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .or_else(|_| std::env::current_dir().map(|p| p.to_string_lossy().to_string()))
+        .map_err(|e| format!("Could not find home dir: {}", e))?;
+    let path = resolve_path(&home)?;
+    Ok(clean_path_buf(&path))
+}
+
+#[tauri::command]
+fn toggle_fullscreen(window: tauri::Window) -> Result<bool, String> {
+    let is_full = window.is_fullscreen().map_err(|e| e.to_string())?;
+    let target = !is_full;
+    window.set_fullscreen(target).map_err(|e| e.to_string())?;
+    Ok(target)
+}
+
+fn init_cpal_audio() -> Option<cpal::Stream> {
+    let host = cpal::default_host();
+    let device = host.default_output_device()?;
+    let config = match device.default_output_config() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("Failed to get default output config: {}", e);
+            return None;
+        }
+    };
+    let sample_rate = config.sample_rate().0;
+
+    unsafe { ft2_api_init(sample_rate as c_int); }
+
+    let sample_format = config.sample_format();
+    let stream_config: cpal::StreamConfig = config.into();
+
+    let stream_res = match sample_format {
+        cpal::SampleFormat::F32 => device.build_output_stream(
+            &stream_config,
+            move |data: &mut [f32], _| {
+                let num_frames = data.len() / 2;
+                unsafe { ft2_api_render_interleaved(data.as_mut_ptr(), num_frames as c_int); }
+                RENDER_COUNTER.fetch_add(1, Ordering::Relaxed);
+            },
+            |_err| {
+                // Ignore CPAL errors to prevent ALSA POLLERR log spam on underruns
+            },
+            None,
+        ),
+        cpal::SampleFormat::I16 => device.build_output_stream(
+            &stream_config,
+            move |data: &mut [i16], _| {
+                let num_frames = data.len() / 2;
+                let mut f32_buf = vec![0.0f32; data.len()];
+                unsafe { ft2_api_render_interleaved(f32_buf.as_mut_ptr(), num_frames as c_int); }
+                RENDER_COUNTER.fetch_add(1, Ordering::Relaxed);
+                for (i, &sample) in f32_buf.iter().enumerate() {
+                    let s = (sample * 32767.0).clamp(-32768.0, 32767.0);
+                    data[i] = s as i16;
+                }
+            },
+            |_err| {
+                // Ignore CPAL errors to prevent ALSA POLLERR log spam on underruns
+            },
+            None,
+        ),
+        cpal::SampleFormat::U16 => device.build_output_stream(
+            &stream_config,
+            move |data: &mut [u16], _| {
+                let num_frames = data.len() / 2;
+                let mut f32_buf = vec![0.0f32; data.len()];
+                unsafe { ft2_api_render_interleaved(f32_buf.as_mut_ptr(), num_frames as c_int); }
+                RENDER_COUNTER.fetch_add(1, Ordering::Relaxed);
+                for (i, &sample) in f32_buf.iter().enumerate() {
+                    let s = (sample * 32767.0 + 32768.0).clamp(0.0, 65535.0);
+                    data[i] = s as u16;
+                }
+            },
+            |_err| {
+                // Ignore CPAL errors to prevent ALSA POLLERR log spam on underruns
+            },
+            None,
+        ),
+        _ => return None,
+    };
+
+    match stream_res {
+        Ok(stream) => Some(stream),
+        Err(err) => {
+            eprintln!("Failed to build CPAL output stream: {}", err);
+            None
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // 1. Init C Engine
     unsafe {
         ft2_api_init(48000);
     }
+
+    let audio_stream = init_cpal_audio();
+    let has_audio = audio_stream.is_some();
+    HAS_AUDIO.store(has_audio, Ordering::Relaxed);
+    if let Some(ref stream) = audio_stream {
+        let _ = stream.play();
+    }
+    let _audio_state = AudioState { _stream: audio_stream };
+    let _midi_state = Arc::new(Mutex::new(MidiState { _conn: None }));
 
     tauri::Builder::default()
         .setup(|app| {
             let app_handle = app.handle().clone();
 
-            // 2. Spawn our 60Hz Engine Sync Thread
+            // 60Hz Engine Sync Thread
             std::thread::spawn(move || {
+                let mut dummy_buf = vec![0.0f32; 4096];
+                let mut last_render_counter = 0u64;
+                let mut stale_counter_ticks = 0u32;
+                let mut last_tick_time = std::time::Instant::now();
+
                 loop {
                     std::thread::sleep(Duration::from_millis(16)); // ~60fps
 
+                    let now = std::time::Instant::now();
+                    let elapsed = now.duration_since(last_tick_time);
+                    last_tick_time = now;
+
                     let mut state = Ft2SyncState {
-                        song_pos: 0, pattern_row: 0, tick: 0, speed: 0, bpm: 0
+                        song_pos: 0, pattern_row: 0, tick: 0, speed: 6, bpm: 125,
+                        num_channels: 8, num_orders: 1, num_patterns: 256, num_instruments: 128, is_playing: false, current_pattern: 0,
+                        global_volume: 64, repeat_start: 0, playback_time_seconds: 0.0
                     };
 
                     unsafe {
-                        ft2_api_tick(); // Advance the engine tick
-                        ft2_api_get_sync_state(&mut state); // Get the latest struct
+                        ft2_api_get_sync_state(&mut state);
                     }
 
-                    // Send the state struct to React UI!
+                    let current_counter = RENDER_COUNTER.load(Ordering::Relaxed);
+                    if current_counter == last_render_counter {
+                        stale_counter_ticks = stale_counter_ticks.saturating_add(1);
+                    } else {
+                        last_render_counter = current_counter;
+                        stale_counter_ticks = 0;
+                    }
+
+                    // If audio stream is inactive or hardware callbacks aren't firing, drive replayer directly in exact real-time
+                    if stale_counter_ticks >= 2 && state.is_playing {
+                        let samples_needed = ((elapsed.as_secs_f64() * 48000.0) as usize).clamp(128, 4096);
+                        if dummy_buf.len() < samples_needed {
+                            dummy_buf.resize(samples_needed, 0.0);
+                        }
+                        unsafe {
+                            ft2_api_render_interleaved(dummy_buf.as_mut_ptr(), samples_needed as c_int);
+                            ft2_api_get_sync_state(&mut state);
+                        }
+                    }
+
                     let _ = app_handle.emit("sync-state", state);
                 }
             });
@@ -68,8 +772,127 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             start_playback,
-            stop_playback
+            play_pattern,
+            pause_playback,
+            stop_playback,
+            set_playback_position,
+            load_module_file,
+            load_module_bytes,
+            get_module_info,
+            get_sample_waveform,
+            get_sync_state,
+            get_pattern_cell,
+            set_pattern_cell,
+            get_pattern_data,
+            get_pattern_num_rows,
+            set_pattern_num_rows,
+            expand_pattern,
+            shrink_pattern,
+            set_bpm,
+            set_speed,
+            set_song_length,
+            set_repeat_start,
+            get_repeat_start,
+            set_global_volume,
+            get_global_volume,
+            insert_order,
+            delete_order,
+            set_order_pattern,
+            set_sample_loop,
+            trim_sample,
+            normalize_sample,
+            trigger_note,
+            note_off,
+            get_sample_playback_position,
+            toggle_channel_mute,
+            set_channel_mute,
+            get_channel_mutes,
+            get_sample_info,
+            set_interpolation,
+            get_sample_name,
+            get_sample_length,
+            get_audio_devices,
+            get_midi_input_devices,
+            list_directory,
+            create_directory,
+            delete_entry,
+            rename_entry,
+            get_home_dir,
+            toggle_fullscreen,
+            get_envelope,
+            set_envelope,
+            get_instrument_params,
+            set_instrument_params,
+            get_scopes
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_sync_state_initialization() {
+        unsafe { ft2_api_init(48000); }
+        let state = get_sync_state();
+        assert_eq!(state.speed, 6);
+        assert_eq!(state.bpm, 125);
+        assert_eq!(state.num_channels, 8);
+    }
+
+    #[test]
+    fn test_pattern_cell_get_set() {
+        unsafe { ft2_api_init(48000); }
+        let ok = set_pattern_cell(0, 5, 2, 48, 1, 64, 0x0F, 0x06);
+        assert!(ok);
+
+        let cell = get_pattern_cell(0, 5, 2);
+        assert_eq!(cell.note, 48);
+        assert_eq!(cell.instr, 1);
+        assert_eq!(cell.vol, 64);
+        assert_eq!(cell.efx, 0x0F);
+        assert_eq!(cell.efx_param, 0x06);
+    }
+
+    #[test]
+    fn test_pattern_num_rows() {
+        unsafe { ft2_api_init(48000); }
+        set_pattern_num_rows(0, 32);
+        assert_eq!(get_pattern_num_rows(0), 32);
+        set_pattern_num_rows(0, 64);
+        assert_eq!(get_pattern_num_rows(0), 64);
+    }
+
+    #[test]
+    fn test_load_module_invalid_bytes() {
+        unsafe { ft2_api_init(48000); }
+        let result = load_module_bytes(vec![0; 100]);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_load_module_minimal_xm() {
+        unsafe { ft2_api_init(48000); }
+        let mut data = vec![0u8; 336];
+        data[0..17].copy_from_slice(b"Extended Module: ");
+        data[37] = 0x1A;
+        // headerSize = 276
+        data[60..64].copy_from_slice(&276u32.to_le_bytes());
+        // numOrders = 1
+        data[64..66].copy_from_slice(&1u16.to_le_bytes());
+        // numChannels = 4
+        data[68..70].copy_from_slice(&4u16.to_le_bytes());
+        // numPatterns = 1
+        data[70..72].copy_from_slice(&1u16.to_le_bytes());
+        // numInstr = 0
+        data[72..74].copy_from_slice(&0u16.to_le_bytes());
+        // speed = 6, bpm = 125
+        data[76..78].copy_from_slice(&6u16.to_le_bytes());
+        data[78..80].copy_from_slice(&125u16.to_le_bytes());
+
+        let result = load_module_bytes(data);
+        assert!(result.is_ok());
+    }
 }

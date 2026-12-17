@@ -90,3 +90,11 @@ typedef struct smpPtr_t
 {
 	int8_t *origPtr, *ptr;
 } smpPtr_t;
+
+typedef struct hpcFreq_t
+{
+	uint64_t freq64;
+	double freq64Mul;
+} hpcFreq_t;
+
+extern hpcFreq_t hpcFreq;

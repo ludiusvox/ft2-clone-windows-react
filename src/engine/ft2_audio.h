@@ -137,6 +137,8 @@ void audioSetVolRamp(bool volRamp);
 void audioSetInterpolationType(uint8_t interpolationType);
 void stopVoice(int32_t i);
 bool setupAudio(bool showErrorMsg);
+bool setupAudioBuffers(void);
+void ft2_audio_render_float(float *stream, uint32_t numFrames);
 void closeAudio(void);
 void pauseAudio(void);
 void resumeAudio(void);
@@ -152,6 +154,7 @@ void mixReplayerTickToBuffer(uint32_t samplesToMix, void *stream, uint8_t bitDep
 
 // in ft2_audio.c
 extern audio_t audio;
+extern voice_t voice[MAX_CHANNELS * 2];
 extern pattSyncData_t *pattSyncEntry;
 extern chSyncData_t *chSyncEntry;
 extern chSync_t chSync;

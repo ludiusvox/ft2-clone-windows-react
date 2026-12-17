@@ -5,5 +5,5 @@
 )]
 
 fn main() {
-    ft2_clone_windows_react::run();
+    vox_tracker_on_ft2::run();
 }

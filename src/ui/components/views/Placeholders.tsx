@@ -1,19 +1,8 @@
 import React from 'react';
-
-export function DiskOp() {
-  return <div className="flex-1 ft2-panel flex items-center justify-center text-ft2LightGray">Disk Op / File Browser Placeholder</div>;
-}
+export { DiskOp } from './DiskOp';
 
 export function InstrEd() {
   return <div className="flex-1 ft2-panel flex items-center justify-center text-ft2LightGray">Instrument Editor Placeholder</div>;
-}
-
-export function Config() {
-  return <div className="flex-1 ft2-panel flex items-center justify-center text-ft2LightGray">Configuration Placeholder</div>;
-}
-
-export function Help() {
-  return <div className="flex-1 ft2-panel flex items-center justify-center text-ft2LightGray">Help / Documentation Placeholder</div>;
 }
 
 export function About() {
