@@ -1,0 +1,62 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --color-bg: #0F1115;
+  --color-panel: #1A1D24;
+  --color-border: #2A2E39;
+  --color-accent: #4F8DFA;
+  --color-accent-hover: #3D74D9;
+  --color-text: #E2E8F0;
+  --color-text-dim: #8B949E;
+}
+
+@layer base {
+  body {
+    @apply bg-bg text-text font-sans m-0 overflow-hidden select-none antialiased;
+  }
+}
+
+@layer components {
+  /* Modern Flat Buttons */
+  .modern-btn {
+    @apply bg-panel border border-border text-textDim px-3 py-1 rounded-md text-sm font-medium
+           transition-colors duration-150 flex items-center justify-center gap-2
+           hover:bg-border hover:text-text active:bg-black;
+  }
+
+  .modern-btn-active {
+    @apply bg-accent text-white border-accent hover:bg-accentHover;
+  }
+
+  .modern-btn-danger {
+    @apply hover:bg-fx hover:text-white hover:border-fx;
+  }
+
+  /* Soft Panels */
+  .modern-panel {
+    @apply bg-panel border border-border rounded-lg shadow-lg;
+  }
+
+  /* Tracker Grid specific */
+  .tracker-cell {
+    @apply px-1 flex items-center justify-center font-mono;
+  }
+}
+
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: var(--color-bg);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-border);
+  border-radius: 5px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-accent);
+}

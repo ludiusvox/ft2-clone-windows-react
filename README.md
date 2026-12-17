@@ -1,44 +1,58 @@
-# ft2-clone
-Fasttracker II clone for Windows/macOS/Linux
+# FT2 Clone (Windows + React)
 
-Aims to be a highly accurate clone of the classic Fasttracker II software for MS-DOS. \
-The XM player itself has been directly ported from the original source code, for maximum accuracy. \
-The code is partly my own, partly based on the original FT2 code.
+A modern reimagining of Fasttracker II, originally ported to C and SDL by 8bitbubsy, now wrapped in a modern React + Tauri v2 interface.
 
-*What is Fasttracker II? Read about it on [Wikipedia](https://en.wikipedia.org/wiki/FastTracker_2).*
+## Hotkeys (Original FT2 Bindings)
 
-# Releases
-Windows/macOS binary releases can always be found at [16-bits.org](https://16-bits.org/ft2.php).
+Fast Tracker 2 relies heavily on hotkeys to enable extremely fast module editing. The following are the classic mappings that this clone respects:
 
-Linux binaries can be found [here](https://repology.org/project/fasttracker2/versions). \
-If these don't work for you, you'll have to compile the code manually.
+### Transport (Playback & Editing)
+* **Space**: Toggle Edit mode / Stop playing
+* **Right Ctrl**: Play Song
+* **Right Alt** (or **AltGr** / **Mode**): Play Pattern
+* **Right Shift**: Record Pattern
+* **F9**: Play pattern from the beginning
+* **F10**: Play pattern from current row
+* **F11**: Play pattern from current row (keep loop)
+* **F12**: Stop playback
 
-# Improvements over original DOS version
-- New sample editor features, like waveform generators and resonant filters
-- The channel resampler/mixer uses floating-point arithmetics for less errors, and has extra interpolation options (4-point cubic spline and 8-point/16-point windowed-sinc)
-- The sample loader supports AIFF/FLAC/OGG/MP3/BRR (SNES) samples and more WAV types than original FT2. It will also attempt to tune the sample (finetune and rel. note) to its playback frequency on load.
-- It contains a new "Trim" feature, which will remove unused stuff to potentially make the module smaller
-- Drag n' drop of modules/samples
-- The waveform display in the sample editor shows peak based data when zoomed out
-- Textboxes have a text marking option, where you can cut/copy/paste
-- MOD/STM/S3M import has been slightly improved (S3M import is still not ideal, as it's not compatible with XM)
-- Supports loading DIGI Booster (non-Pro) modules
-- Supports loading Impulse Tracker modules (Awful support! Don't use this for playback)
-- It supports loading XMs with stereo samples, uneven amount of channels, more than 32 channels, more than 16 samples per instrument, more than 128 patterns etc. The unsupported data will be mixed to mono/truncated.
-- It has some small additions to make life easier (C4/middle-C Hz display in Instr. Ed., envelope point coordinate display, etc).
+### Navigation
+* **Up / Down**: Move cursor one row
+* **Left / Right**: Move cursor between columns (Note/Inst/Vol/FX)
+* **Page Up / Page Down**: Jump exactly 16 rows up/down
+* **Home / End**: Jump to top/bottom of pattern
+* **Tab**: Next Channel
+* **Shift + Tab**: Previous Channel
 
-# Screenshots
+### Editing (Clipboard)
+* **Ctrl + C**: Copy
+* **Ctrl + X**: Cut
+* **Ctrl + V**: Paste
+* **Backspace**: Delete previous note (or navigate up a directory in the Disk Op)
+* **Delete**: Delete current note
+* **Insert**: Insert row / push notes down
 
-![Example #1](https://16-bits.org/ft2-clone-3.png)
-![Example #2](https://16-bits.org/ft2-clone-4.png)
+### Global Edits
+* **Shift + F1**: Track transpose all instruments down
+* **Shift + F2**: Track transpose all instruments up
+* **Shift + F3**: Cut Track
+* **Shift + F4**: Copy Track
+* **Shift + F5**: Paste Track
+* **Shift + F7**: Track transpose current instrument down
+* **Shift + F8**: Track transpose current instrument up
 
-# Compiling the code
-Build instructions can be found in the repository (HOW-TO-COMPILE.txt).
+### Piano Keyboard (Note Entry)
+The standard QWERTY keyboard acts as a piano keyboard when in Edit mode.
+* **Z, X, C, V, B, N, M, ...**: Bottom octave
+* **S, D, G, H, J, ...**: Black keys for bottom octave
+* **Q, W, E, R, T, Y, U, ...**: Top octave
+* **2, 3, 5, 6, 7, ...**: Black keys for top octave
+* **F6**: Set current octave to 5 (middle octave)
 
-Keep in mind that the program may fail to compile on Linux, depending on your distribution and GCC version. \
-Please don't nag me about it, and try to use the Linux packages linked to from [16-bits.org](https://16-bits.org/ft2.php) instead.
+## Architecture
 
-PS: The source code is quite hackish and hardcoded. \
-My first priority is to make an accurate clone, and not to make flexible and easily modifiable code.
+This clone uses a dual-language architecture to guarantee 100% bit-exact audio reproduction while providing a modern, fast, styling-friendly UI.
 
-Big parts of the code (except GUI) are directly ported from the original FT2 source code, with permission to use a BSD 3-Clause license.
+* **Frontend**: React, Tailwind CSS, Lucide Icons, Vite
+* **Backend**: Rust (Tauri v2)
+* **Audio Engine**: C (original `8bitbubsy` FT2 replayer engine, compiled via `cc` crate in Rust)

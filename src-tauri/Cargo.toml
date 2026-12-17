@@ -1,0 +1,20 @@
+[package]
+name = "ft2-clone-windows-react"
+version = "0.1.0"
+description = "Fasttracker II Clone"
+authors = ["you"]
+edition = "2021"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[build-dependencies]
+tauri-build = { version = "2.0.0-rc", features = [] }
+cc = "1.0" # This is the magic crate that compiles your C Engine!
+
+[dependencies]
+tauri = { version = "2.0.0-rc", features = [] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]

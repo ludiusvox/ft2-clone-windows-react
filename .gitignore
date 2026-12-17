@@ -1,4 +1,8 @@
 .DS_Store
+node_modules/
+dist/
+.idea/
+src-tauri/target/
 release/macos/ft2-clone-macos.app/Contents/MacOS/ft2-clone-macos
 vs2026_project/.vs/*
 vs2026_project/enc_temp_folder/*
