@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { TopDashboard } from './components/TopDashboard';
@@ -35,6 +35,7 @@ export interface SyncState {
   current_pattern: number;
   global_volume: number;
   repeat_start: number;
+  visible_channels: number;
   playback_time_seconds: number;
   orders?: number[];
 }
@@ -48,8 +49,9 @@ function App() {
   const [syncState, setSyncState] = useState<SyncState>({
     song_pos: 0, pattern_row: 0, tick: 0, speed: 6, bpm: 125,
     num_channels: 8, num_orders: 1, num_patterns: 256, num_instruments: 128, is_playing: false, current_pattern: 0,
-    global_volume: 64, repeat_start: 0, playback_time_seconds: 0, orders: []
+    global_volume: 64, repeat_start: 0, visible_channels: 32, playback_time_seconds: 0, orders: []
   });
+  const [scopeCount, setScopeCount] = useState<number>(32);
   const [moduleInfo, setModuleInfo] = useState<ModuleInfo | null>(null);
   const [selectedInstr, setSelectedInstr] = useState<number>(1);
   const [selectedSample, setSelectedSample] = useState<number>(0);
@@ -67,16 +69,76 @@ function App() {
     fetchModuleInfo();
   }, [fetchModuleInfo]);
 
+  const bcRef = useRef<BroadcastChannel | null>(null);
   useEffect(() => {
-    const unlisten = listen<SyncState>('sync-state', (event) => {
-      setSyncState(event.payload);
-      if (event.payload.is_playing) {
-        setActivePattern(event.payload.current_pattern);
+    const bc = new BroadcastChannel('ft2-sync');
+    bc.onmessage = (event) => {
+      if (event.data) {
+        if (event.data.type === 'setBpm') {
+          const bpm = Math.max(32, Math.min(255, event.data.bpm));
+          invoke('set_bpm', { bpm }).catch(() => {});
+        } else if (event.data.type === 'startPlayback') {
+          invoke('start_playback').catch(() => {});
+        } else if (event.data.type === 'stopPlayback') {
+          invoke('stop_playback').catch(() => {});
+        }
       }
+    };
+    bcRef.current = bc;
+    return () => {
+      bc.close();
+    };
+  }, []);
+
+  useEffect(() => {
+    let unlistenPromise: Promise<() => void> | null = null;
+
+    // Use a flag to ensure we only process the event if the component is mounted
+    let isMounted = true;
+
+    unlistenPromise = listen<SyncState>('sync-state', (event) => {
+      if (!isMounted) return;
+
+      setSyncState(prevState => {
+        // Drop the update if nothing changed to avoid React infinite loops
+        if (
+          prevState.tick === event.payload.tick &&
+          prevState.pattern_row === event.payload.pattern_row &&
+          prevState.is_playing === event.payload.is_playing &&
+          prevState.current_pattern === event.payload.current_pattern &&
+          prevState.song_pos === event.payload.song_pos &&
+          prevState.bpm === event.payload.bpm &&
+          prevState.speed === event.payload.speed &&
+          prevState.global_volume === event.payload.global_volume
+        ) {
+          return prevState;
+        }
+
+        // Delay the side effects to break out of the synchronous React state update cycle
+        setTimeout(() => {
+          if (!isMounted) return;
+          if (bcRef.current) {
+            bcRef.current.postMessage({
+              type: 'sync',
+              bpm: event.payload.bpm,
+              isPlaying: event.payload.is_playing
+            });
+          }
+
+          setActivePattern(prevPatt =>
+            prevPatt !== event.payload.current_pattern ? event.payload.current_pattern : prevPatt
+          );
+        }, 0);
+
+        return event.payload;
+      });
     });
 
     return () => {
-      unlisten.then(f => f());
+      isMounted = false;
+      if (unlistenPromise) {
+        unlistenPromise.then(unlistenFn => unlistenFn());
+      }
     };
   }, []);
 
@@ -101,10 +163,11 @@ function App() {
         selectedSample={selectedSample}
         setSelectedSample={setSelectedSample}
         onPatternChange={setActivePattern}
+        onScopeCountChange={setScopeCount}
       />
 
       {/* Middle Scopes */}
-      <Scopes />
+      <Scopes channelCount={scopeCount} />
 
       {/* Bottom Half */}
       {viewMode === 'pattern' && (
@@ -115,10 +178,15 @@ function App() {
           isPlaying={syncState.is_playing}
         />
       )}
-      {viewMode === 'sample' && <SampleEditor selectedInstr={selectedInstr} selectedSample={selectedSample} />}
+      {viewMode === 'sample' && <SampleEditor selectedInstr={selectedInstr} selectedSample={selectedSample} moduleInfo={moduleInfo} />}
       {viewMode === 'disk' && <DiskOp onModuleLoaded={handleModuleLoaded} />}
       {viewMode === 'instr' && (
-        <InstrumentEditor selectedInstr={selectedInstr} moduleInfo={moduleInfo} />
+        <InstrumentEditor
+          selectedInstr={selectedInstr}
+          moduleInfo={moduleInfo}
+          selectedSample={selectedSample}
+          setSelectedSample={setSelectedSample}
+        />
       )}
       {viewMode === 'config' && <Config />}
       {viewMode === 'help' && <Help />}

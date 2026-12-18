@@ -118,12 +118,10 @@ export function PatternGrid({ currentRow, currentPattern, numChannels: propNumCh
 
   const effectiveRow = isPlaying ? currentRow : cursor.row;
 
-  // Sync cursor to currentRow when playing
+  // Sync cursor to currentRow when playing or when currentRow changes from backend
   useEffect(() => {
-    if (isPlaying) {
-      setCursor(c => ({ ...c, row: currentRow }));
-    }
-  }, [currentRow, isPlaying]);
+    setCursor(c => ({ ...c, row: currentRow }));
+  }, [currentRow]);
 
   // Keep effectiveRow visible in pattern view (centered during playback, or scrolled when cursor moves)
   useEffect(() => {
@@ -382,7 +380,7 @@ export function PatternGrid({ currentRow, currentPattern, numChannels: propNumCh
 
   const renderSubCell = (row: number, ch: number, col: number, text: string, colorClass: string, widthClass: string) => {
     const selected = isSelected(row, ch, col);
-    const isCursor = cursor.row === row && cursor.ch === ch && cursor.col === col;
+    const isCursor = !isPlaying && (cursor.row === row && cursor.ch === ch && cursor.col === col);
 
     let bg = '';
     if (isCursor) bg = 'bg-accent text-white rounded-sm';
@@ -400,6 +398,7 @@ export function PatternGrid({ currentRow, currentPattern, numChannels: propNumCh
       else if (displayText === '000') displayText = '   ';
     }
 
+    // When playing, the parent row container handles the solid bar background
     return (
       <span
         className={`${widthClass} ${bg || colorClass} cursor-text select-none inline-block border border-transparent ${isCursor ? 'animate-pulse' : ''}`}
@@ -479,7 +478,7 @@ export function PatternGrid({ currentRow, currentPattern, numChannels: propNumCh
           {isPlaying ? (
             <span className="text-textDim flex items-center gap-1">
               <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse inline-block" title="Playing"></span>
-              PLAY ROW <strong className="text-white font-bold">{currentRow.toString().padStart(2, '0')}</strong>
+              CURRENT ROW <strong className="text-white font-bold">{currentRow.toString().padStart(2, '0')}</strong>
               <span className="text-textDim text-[10px]">({currentRow.toString(16).toUpperCase().padStart(2, '0')}h/{patternNumRows.toString(16).toUpperCase().padStart(2, '0')}h)</span>
             </span>
           ) : (
@@ -555,8 +554,12 @@ export function PatternGrid({ currentRow, currentPattern, numChannels: propNumCh
               const isMeasure = row % 16 === 0;
 
               let bgClass = 'bg-bg';
-              if (isHighlighted) bgClass = 'bg-accent/25 border-y border-accent/60 font-bold shadow-sm';
-              else if (isMeasure) bgClass = 'bg-rowHighlight';
+              if (isHighlighted && isPlaying) {
+                // Playback cursor: solid horizontal highlight line spanning the entire row
+                bgClass = 'bg-accent/80 border-y border-accent shadow-sm';
+              } else if (isHighlighted) {
+                bgClass = 'bg-accent/25 border-y border-accent/60 font-bold shadow-sm';
+              } else if (isMeasure) bgClass = 'bg-rowHighlight';
               else if (isBeat) bgClass = 'bg-panel';
 
               return (

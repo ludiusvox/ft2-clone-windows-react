@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { ModuleInfo } from '../App';
 import { ArrowUp, ArrowDown, ChevronLeft, ChevronRight, Play, Square } from 'lucide-react';
 import { formatNote } from './PatternGrid';
 
 interface Props {
   selectedInstr: number;
   selectedSample: number;
+  moduleInfo?: ModuleInfo | null;
 }
 
 interface SampleInfo {
@@ -19,7 +21,7 @@ interface SampleInfo {
   is_16bit: number;
 }
 
-export function SampleEditor({ selectedInstr, selectedSample }: Props) {
+export function SampleEditor({ selectedInstr, selectedSample, moduleInfo }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [sampleData, setSampleData] = useState<number[]>([]);
   const [sampleInfo, setSampleInfo] = useState<SampleInfo>({
@@ -37,26 +39,26 @@ export function SampleEditor({ selectedInstr, selectedSample }: Props) {
   const fetchSampleDataAndInfo = useCallback(async () => {
     try {
       const raw = await invoke<number[]>('get_sample_waveform', {
-        inst_num: selectedInstr,
-        smp_num: selectedSample,
-        max_samples: 4096,
+        instNum: selectedInstr,
+        smpNum: selectedSample,
+        maxSamples: 4096,
       });
       setSampleData(raw);
 
       const info = await invoke<SampleInfo>('get_sample_info', {
-        inst_num: selectedInstr,
-        smp_num: selectedSample,
+        instNum: selectedInstr,
+        smpNum: selectedSample,
       });
       setSampleInfo(info);
     } catch (err) {
       setSampleData([]);
       setSampleInfo({ length: 0, loop_type: 0, loop_start: 0, loop_length: 0, volume: 64, fine_tune: 0, relative_note: 0, is_16bit: 0 });
     }
-  }, [selectedInstr]);
+  }, [selectedInstr, selectedSample]);
 
   useEffect(() => {
     fetchSampleDataAndInfo();
-  }, [fetchSampleDataAndInfo, selectedInstr, selectedSample]);
+  }, [fetchSampleDataAndInfo, selectedInstr, selectedSample, moduleInfo]);
 
   // Polling playhead playback position
   useEffect(() => {
@@ -84,14 +86,18 @@ export function SampleEditor({ selectedInstr, selectedSample }: Props) {
   }, []);
 
   // Draw waveform, loop markers, selection range, and playhead bar
-  useEffect(() => {
+  const drawCanvas = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const w = canvas.width = canvas.clientWidth;
-    const h = canvas.height = canvas.clientHeight;
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    if (w === 0 || h === 0) return;
+
+    canvas.width = w;
+    canvas.height = h;
 
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, w, h);
@@ -214,6 +220,22 @@ export function SampleEditor({ selectedInstr, selectedSample }: Props) {
     }
   }, [sampleData, sampleInfo, playheadPos, selectStartSample, selectEndSample]);
 
+  useEffect(() => {
+    drawCanvas();
+
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const observer = new ResizeObserver(() => {
+      drawCanvas();
+    });
+
+    observer.observe(canvas);
+    return () => {
+      observer.disconnect();
+    };
+  }, [drawCanvas]);
+
   // Waveform click / drag mouse handlers
   const getSampleIndexFromMouse = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -279,11 +301,11 @@ export function SampleEditor({ selectedInstr, selectedSample }: Props) {
 
     try {
       await invoke('set_sample_loop', {
-        inst_num: selectedInstr,
-        smp_num: 0,
-        loop_type: newType,
-        loop_start: loopStart,
-        loop_length: loopLength,
+        instNum: selectedInstr,
+        smpNum: selectedSample,
+        loopType: newType,
+        loopStart: loopStart,
+        loopLength: loopLength,
       });
       await fetchSampleDataAndInfo();
     } catch (err) {
@@ -292,7 +314,7 @@ export function SampleEditor({ selectedInstr, selectedSample }: Props) {
   };
 
   const handlePlaySample = () => {
-    invoke('trigger_note', { ch: 0, note: playNote, inst_num: selectedInstr, vol: 64 });
+    invoke('trigger_note', { ch: 0, note: playNote, instNum: selectedInstr, vol: 64 });
   };
 
   const handleStopSample = () => {

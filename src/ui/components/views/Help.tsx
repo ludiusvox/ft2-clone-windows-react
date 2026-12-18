@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import logoUrl from '../../../../ai_studio_code.svg';
 
 const TABS = ['Information', 'Keyboard', 'Effects', 'Mouse'];
 
@@ -7,6 +8,15 @@ export function Help() {
 
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-bg text-text font-mono text-xs border-t border-border select-none">
+      {/* Help Logo Banner */}
+      <div className="w-full bg-black border-b border-border p-3 flex items-center justify-center shrink-0">
+        <img
+          src={logoUrl}
+          alt="Vox Tracker based on FT2"
+          className="max-h-20 object-contain"
+        />
+      </div>
+
       {/* Help Tabs */}
       <div className="flex bg-panel border-b border-border h-8 shrink-0">
         {TABS.map((tab, idx) => (
@@ -38,7 +48,7 @@ export function Help() {
 function InformationTab() {
   return (
     <>
-      <h2 className="text-xl font-bold text-accent mb-2">FastTracker II</h2>
+      <h2 className="text-xl font-bold text-accent mb-2">Vox Tracker based on FT2</h2>
       <p className="mb-4 text-textDim leading-relaxed">
         FastTracker II is a legendary music tracker created by Triton in 1996 for DOS.
         This clone preserves the classic look and feel while utilizing a highly accurate C-based audio engine.

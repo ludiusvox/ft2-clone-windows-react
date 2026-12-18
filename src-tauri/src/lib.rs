@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 use serde::{Deserialize, Serialize};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use midir::{MidiInput, MidiInputConnection};
@@ -171,6 +171,11 @@ extern "C" {
     fn ft2_api_get_instrument_params(inst_num: c_int, out_params: *mut Ft2InstrumentParams) -> c_int;
     fn ft2_api_set_instrument_params(inst_num: c_int, in_params: *const Ft2InstrumentParams) -> c_int;
     fn ft2_api_get_scopes(out_scopes: *mut Ft2ScopeChannel, max_channels: c_int);
+    fn ft2_api_set_visible_channels(count: c_int);
+    fn ft2_api_get_visible_channels() -> c_int;
+    fn ft2_api_get_sample_map(inst_num: c_int, out_map: *mut u8, max_notes: c_int) -> c_int;
+    fn ft2_api_set_sample_map(inst_num: c_int, in_map: *const u8, max_notes: c_int) -> c_int;
+    fn ft2_api_set_note_sample(inst_num: c_int, note: c_int, smp_num: u8) -> c_int;
 }
 
 #[repr(C)]
@@ -240,6 +245,39 @@ fn play_pattern() {
 fn pause_playback() {
     eprintln!("[RUST IPC] pause_playback invoked");
     unsafe { ft2_api_pause(); }
+}
+
+#[tauri::command]
+async fn open_tb808(app: tauri::AppHandle) -> Result<(), String> {
+    eprintln!("[RUST IPC] async open_tb808 invoked");
+    if let Some(win) = app.get_webview_window("tb808") {
+        eprintln!("[RUST IPC] tb808 window already exists, focusing");
+        let _ = win.set_focus().map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    eprintln!("[RUST IPC] building new tb808 window on worker thread");
+    let url = tauri::WebviewUrl::App("TB-808.html".into());
+
+    let win = tauri::WebviewWindowBuilder::new(&app, "tb808", url)
+        .title("TB-808")
+        .inner_size(1260.0, 700.0)
+        .build()
+        .map_err(|e| format!("Failed to build window: {}", e))?;
+
+    eprintln!("[RUST IPC] tb808 window created successfully");
+    let _ = win.show();
+    let _ = win.set_focus();
+    #[cfg(debug_assertions)]
+    let _ = win.open_devtools();
+
+    Ok(())
+}
+
+#[tauri::command]
+fn close_tb808(app: tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("tb808") {
+        let _ = win.close();
+    }
 }
 
 #[tauri::command]
@@ -454,10 +492,39 @@ fn set_instrument_params(inst_num: i32, params: Ft2InstrumentParams) -> bool {
 }
 
 #[tauri::command]
+fn get_sample_map(inst_num: i32) -> Vec<u8> {
+    let mut map = vec![0u8; 96];
+    unsafe { ft2_api_get_sample_map(inst_num, map.as_mut_ptr(), 96); }
+    map
+}
+
+#[tauri::command]
+fn set_sample_map(inst_num: i32, map: Vec<u8>) -> bool {
+    let res = unsafe { ft2_api_set_sample_map(inst_num, map.as_ptr(), map.len().min(96) as c_int) };
+    res == 0
+}
+
+#[tauri::command]
+fn set_note_sample(inst_num: i32, note: i32, smp_num: u8) -> bool {
+    let res = unsafe { ft2_api_set_note_sample(inst_num, note, smp_num) };
+    res == 0
+}
+
+#[tauri::command]
 fn get_scopes() -> Vec<Ft2ScopeChannel> {
     let mut buf = [Ft2ScopeChannel::default(); 32];
     unsafe { ft2_api_get_scopes(buf.as_mut_ptr(), 32); }
     buf.to_vec()
+}
+
+#[tauri::command]
+fn set_visible_channels(count: i32) {
+    unsafe { ft2_api_set_visible_channels(count); }
+}
+
+#[tauri::command]
+fn get_visible_channels() -> i32 {
+    unsafe { ft2_api_get_visible_channels() }
 }
 
 #[tauri::command]
@@ -796,6 +863,12 @@ pub fn run() {
         .setup(|app| {
             let app_handle = app.handle().clone();
 
+            // Main window devtools setup
+            #[cfg(debug_assertions)]
+            if let Some(main_win) = app_handle.get_webview_window("main") {
+                main_win.open_devtools();
+            }
+
             // 60Hz Engine Sync Thread
             std::thread::spawn(move || {
                 let mut dummy_buf = vec![0.0f32; 4096];
@@ -844,6 +917,8 @@ pub fn run() {
             play_pattern,
             pause_playback,
             stop_playback,
+            open_tb808,
+            close_tb808,
             set_playback_position,
             load_module_file,
             load_module_bytes,
@@ -892,7 +967,12 @@ pub fn run() {
             set_envelope,
             get_instrument_params,
             set_instrument_params,
-            get_scopes
+            get_scopes,
+            set_visible_channels,
+            get_visible_channels,
+            get_sample_map,
+            set_sample_map,
+            set_note_sample
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -901,9 +981,21 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Mutex, MutexGuard};
+
+    // The C engine keeps process-global state (song, pattern buffers, voices),
+    // so engine-touching tests must not run concurrently: one test's
+    // load_module/freeAllPatterns can free buffers another test reads or writes.
+    static ENGINE_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn lock_engine() -> MutexGuard<'static, ()> {
+        // Recover from poisoning so one failed test doesn't cascade.
+        ENGINE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
 
     #[test]
     fn test_sync_state_initialization() {
+        let _engine = lock_engine();
         unsafe { ft2_api_init(48000); }
         let state = get_sync_state();
         assert_eq!(state.speed, 6);
@@ -913,6 +1005,7 @@ mod tests {
 
     #[test]
     fn test_pattern_cell_get_set() {
+        let _engine = lock_engine();
         unsafe { ft2_api_init(48000); }
         let ok = set_pattern_cell(0, 5, 2, 48, 1, 64, 0x0F, 0x06);
         assert!(ok);
@@ -926,7 +1019,43 @@ mod tests {
     }
 
     #[test]
+    fn test_sample_map_get_set() {
+        let _engine = lock_engine();
+        unsafe { ft2_api_init(48000); }
+        let initial_map = get_sample_map(1);
+        assert_eq!(initial_map.len(), 96);
+        assert_eq!(initial_map[0], 0);
+
+        let ok = set_note_sample(1, 10, 5);
+        assert!(ok);
+
+        let updated_map = get_sample_map(1);
+        assert_eq!(updated_map[9], 5); // note 10 is index 9
+    }
+
+    #[test]
+    fn test_deadlock_xm_all_samples() {
+        let _engine = lock_engine();
+        unsafe { ft2_api_init(48000); }
+        let bytes = std::fs::read("../deadlock.xm").expect("Failed to read deadlock.xm");
+        let res = unsafe { ft2_api_load_module(bytes.as_ptr(), bytes.len()) };
+        assert_eq!(res, 0);
+        let info = get_module_info();
+        println!("Loaded module: {}", info.name);
+        for i in 1..=128 {
+            for s in 0..16 {
+                let len = unsafe { ft2_api_get_sample_length(i, s) };
+                if len > 0 {
+                    let name = get_sample_name(i, s);
+                    println!("Inst {:02X} Smp {:02X}: len={}, name='{}'", i, s, len, name);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn test_pattern_num_rows() {
+        let _engine = lock_engine();
         unsafe { ft2_api_init(48000); }
         set_pattern_num_rows(0, 32);
         assert_eq!(get_pattern_num_rows(0), 32);
@@ -936,6 +1065,7 @@ mod tests {
 
     #[test]
     fn test_load_module_invalid_bytes() {
+        let _engine = lock_engine();
         unsafe { ft2_api_init(48000); }
         let result = load_module_bytes(vec![0; 100]);
         assert!(result.is_err());
@@ -943,6 +1073,7 @@ mod tests {
 
     #[test]
     fn test_load_module_minimal_xm() {
+        let _engine = lock_engine();
         unsafe { ft2_api_init(48000); }
         let mut data = vec![0u8; 336];
         data[0..17].copy_from_slice(b"Extended Module: ");

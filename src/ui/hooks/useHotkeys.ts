@@ -31,7 +31,7 @@ export function useHotkeys() {
         case 'AltRight':
         case 'Escape': // Fallback for laptops that lack Right Alt
           e.preventDefault();
-          invoke('start_playback'); // Play Pattern
+          invoke('play_pattern'); // Play Pattern
           break;
 
         case 'Space':

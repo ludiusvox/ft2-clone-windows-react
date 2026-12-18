@@ -9,9 +9,11 @@ interface ScopeChannel {
 
 const SCOPE_HEIGHT_PX = 36;
 
-export function Scopes() {
+export function Scopes({ channelCount }: { channelCount: number }) {
   const canvasRefs = useRef<(HTMLCanvasElement | null)[]>([]);
   const [mutes, setMutes] = useState<boolean[]>(Array(32).fill(false));
+  // Clamp incoming count to the supported 4..32 range (steps of 2 from Expd./Srnk.)
+  const count = Math.max(4, Math.min(32, Math.round(channelCount / 2) * 2));
 
   const fetchMutes = useCallback(async () => {
     try {
@@ -100,15 +102,18 @@ export function Scopes() {
     };
   }, [mutes]);
 
-  const channels = Array.from({ length: 32 }, (_, i) => i + 1);
+  const channels = Array.from({ length: count }, (_, i) => i + 1);
+  // Lay the scopes out in rows of up to 16 so the strip stays compact.
+  const gridCols = Math.min(count, 16);
+  const gridRows = Math.ceil(count / gridCols);
 
   return (
     <div className="w-full bg-panel border-y border-border p-1 overflow-hidden shrink-0 select-none">
       <div
         className="grid gap-[1px] bg-border w-full"
         style={{
-          gridTemplateColumns: 'repeat(16, 1fr)',
-          gridTemplateRows: `repeat(2, ${SCOPE_HEIGHT_PX}px)`
+          gridTemplateColumns: `repeat(${gridCols}, 1fr)`,
+          gridTemplateRows: `repeat(${gridRows}, ${SCOPE_HEIGHT_PX}px)`
         }}
       >
         {channels.map((ch, idx) => {

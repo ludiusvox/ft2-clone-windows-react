@@ -6,6 +6,8 @@ import { Activity, Square, TrendingDown, TrendingUp, X, ChevronLeft, ChevronRigh
 interface Props {
   selectedInstr: number;
   moduleInfo: ModuleInfo | null;
+  selectedSample?: number;
+  setSelectedSample?: (s: number) => void;
 }
 
 export interface Ft2Envelope {
@@ -53,11 +55,12 @@ const DEFAULT_PAN_ENV: Ft2Envelope = {
   ]
 };
 
-export function InstrumentEditor({ selectedInstr, moduleInfo }: Props) {
+export function InstrumentEditor({ selectedInstr, moduleInfo, selectedSample, setSelectedSample }: Props) {
   const instName = moduleInfo?.instrument_names[selectedInstr - 1] || '';
 
   const [volEnv, setVolEnv] = useState<Ft2Envelope>(DEFAULT_VOL_ENV);
   const [panEnv, setPanEnv] = useState<Ft2Envelope>(DEFAULT_PAN_ENV);
+  const [sampleMap, setSampleMap] = useState<number[]>(Array(96).fill(0));
   const [params, setParams] = useState<Ft2InstrumentParams>({
     volume: 64,
     panning: 128,
@@ -68,16 +71,20 @@ export function InstrumentEditor({ selectedInstr, moduleInfo }: Props) {
 
   const loadData = useCallback(async () => {
     try {
-      const vEnv = await invoke<Ft2Envelope>('get_envelope', { inst_num: selectedInstr, env_type: 0 });
+      const vEnv = await invoke<Ft2Envelope>('get_envelope', { instNum: selectedInstr, envType: 0 });
       if (vEnv && vEnv.num_points > 0) setVolEnv(vEnv);
       else setVolEnv(DEFAULT_VOL_ENV);
 
-      const pEnv = await invoke<Ft2Envelope>('get_envelope', { inst_num: selectedInstr, env_type: 1 });
+      const pEnv = await invoke<Ft2Envelope>('get_envelope', { instNum: selectedInstr, envType: 1 });
       if (pEnv && pEnv.num_points > 0) setPanEnv(pEnv);
       else setPanEnv(DEFAULT_PAN_ENV);
 
-      const p = await invoke<Ft2InstrumentParams>('get_instrument_params', { inst_num: selectedInstr });
+      const p = await invoke<Ft2InstrumentParams>('get_instrument_params', { instNum: selectedInstr });
       if (p) setParams(p);
+
+      const map = await invoke<number[]>('get_sample_map', { instNum: selectedInstr });
+      if (map && map.length === 96) setSampleMap(map);
+      else setSampleMap(Array(96).fill(0));
     } catch {
       // fallback
     }
@@ -89,17 +96,44 @@ export function InstrumentEditor({ selectedInstr, moduleInfo }: Props) {
 
   const updateVolEnv = (next: Ft2Envelope) => {
     setVolEnv(next);
-    invoke('set_envelope', { inst_num: selectedInstr, env_type: 0, env: next });
+    invoke('set_envelope', { instNum: selectedInstr, envType: 0, env: next });
   };
 
   const updatePanEnv = (next: Ft2Envelope) => {
     setPanEnv(next);
-    invoke('set_envelope', { inst_num: selectedInstr, env_type: 1, env: next });
+    invoke('set_envelope', { instNum: selectedInstr, envType: 1, env: next });
   };
 
   const updateParams = (next: Ft2InstrumentParams) => {
     setParams(next);
-    invoke('set_instrument_params', { inst_num: selectedInstr, params: next });
+    invoke('set_instrument_params', { instNum: selectedInstr, params: next });
+  };
+
+  const triggerTestNote = (note: number) => {
+    invoke('trigger_note', { ch: 0, note, instNum: selectedInstr, vol: 64 });
+  };
+
+  const stopTestNote = () => {
+    invoke('note_off', { ch: 0 });
+  };
+
+  const handleKeyClick = (note: number, e?: React.MouseEvent) => {
+    if (note < 1 || note > 96) return;
+    const isRightClick = e && e.button === 2;
+    const curSmp = sampleMap[note - 1] ?? 0;
+    const nextSmp = isRightClick ? (curSmp + 15) % 16 : (curSmp + 1) % 16;
+
+    const nextMap = [...sampleMap];
+    nextMap[note - 1] = nextSmp;
+    setSampleMap(nextMap);
+
+    invoke('set_note_sample', { instNum: selectedInstr, note, smpNum: nextSmp });
+
+    if (setSelectedSample) {
+      setSelectedSample(nextSmp);
+    }
+
+    triggerTestNote(note);
   };
 
   const handleEnvelopeClick = (envType: 0 | 1, e: React.MouseEvent<SVGSVGElement>) => {
@@ -314,14 +348,6 @@ export function InstrumentEditor({ selectedInstr, moduleInfo }: Props) {
     );
   };
 
-  const triggerTestNote = (note: number) => {
-    invoke('trigger_note', { ch: 0, note, inst_num: selectedInstr, vol: 64 });
-  };
-
-  const stopTestNote = () => {
-    invoke('note_off', { ch: 0 });
-  };
-
   const numOctaves = 8;
   const whiteKeys = Array.from({ length: numOctaves * 7 });
 
@@ -379,23 +405,30 @@ export function InstrumentEditor({ selectedInstr, moduleInfo }: Props) {
             const isBlackKeyAfter = [0, 1, 3, 4, 5].includes(i % 7);
             const blackNote = baseNote + 1;
 
+            const baseSmp = sampleMap[baseNote - 1] ?? 0;
+            const blackSmp = sampleMap[blackNote - 1] ?? 0;
+
             return (
               <div key={i} className="relative h-full flex" style={{ width: '28px' }}>
                 <div
                   className="w-full h-full border border-border bg-white rounded-b flex flex-col justify-end items-center pb-1 text-black font-bold text-[9px] hover:bg-gray-200 active:bg-accent cursor-pointer transition-colors"
-                  onMouseDown={() => triggerTestNote(baseNote)}
+                  onMouseDown={(e) => handleKeyClick(baseNote, e)}
                   onMouseUp={stopTestNote}
+                  onMouseLeave={stopTestNote}
+                  onContextMenu={(e) => { e.preventDefault(); handleKeyClick(baseNote, e); }}
                 >
-                  {baseNote <= 96 ? baseNote.toString().padStart(2, '0') : ''}
+                  {baseNote <= 96 ? baseSmp.toString() : ''}
                 </div>
 
                 {isBlackKeyAfter && (
                   <div
                     className="absolute top-0 right-[-10px] w-[20px] h-[60%] bg-panel border-x border-b border-black rounded-b z-10 flex flex-col justify-end items-center pb-1 text-white font-bold text-[8px] shadow-lg hover:bg-border active:bg-accent cursor-pointer transition-colors"
-                    onMouseDown={() => triggerTestNote(blackNote)}
+                    onMouseDown={(e) => handleKeyClick(blackNote, e)}
                     onMouseUp={stopTestNote}
+                    onMouseLeave={stopTestNote}
+                    onContextMenu={(e) => { e.preventDefault(); handleKeyClick(blackNote, e); }}
                   >
-                    {blackNote <= 96 ? blackNote.toString().padStart(2, '0') : ''}
+                    {blackNote <= 96 ? blackSmp.toString() : ''}
                   </div>
                 )}
               </div>

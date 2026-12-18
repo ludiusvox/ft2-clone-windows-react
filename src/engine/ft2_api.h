@@ -24,6 +24,7 @@ typedef struct {
     int32_t globalVolume;
     int32_t repeatStart;
     int32_t padding;
+    int32_t visibleChannels;
     double playbackTimeSeconds;
 } ft2_sync_state_t;
 
@@ -133,6 +134,9 @@ int ft2_api_get_envelope(int instNum, int envType, ft2_envelope_t *outEnv);
 int ft2_api_set_envelope(int instNum, int envType, const ft2_envelope_t *inEnv);
 int ft2_api_get_instrument_params(int instNum, ft2_instrument_params_t *outParams);
 int ft2_api_set_instrument_params(int instNum, const ft2_instrument_params_t *inParams);
+int ft2_api_get_sample_map(int instNum, uint8_t *outMap, int maxNotes);
+int ft2_api_set_sample_map(int instNum, const uint8_t *inMap, int maxNotes);
+int ft2_api_set_note_sample(int instNum, int note, uint8_t smpNum);
 
 // Oscilloscope API
 typedef struct {
@@ -142,6 +146,10 @@ typedef struct {
 } ft2_scope_channel_t;
 
 void ft2_api_get_scopes(ft2_scope_channel_t *outScopes, int maxChannels);
+
+// Visible channel count (oscilloscope / pattern columns), clamped 4..32
+void ft2_api_set_visible_channels(int count);
+int ft2_api_get_visible_channels(void);
 
 #ifdef __cplusplus
 }

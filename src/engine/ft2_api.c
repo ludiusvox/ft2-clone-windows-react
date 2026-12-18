@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <time.h>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -58,6 +59,20 @@ static inline bool api_trylock(void) {
 }
 #endif
 
+// --- Playback clock (wall-clock based, drives the UI "Time" display) ---
+static uint64_t g_playbackStartMs = 0;      // 0 = stopped
+static int g_visibleChannels = 32;           // number of channel scopes/pattern columns shown
+
+static uint64_t get_time_ms(void) {
+#ifdef _WIN32
+    return (uint64_t)GetTickCount64();
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000ull + (uint64_t)ts.tv_nsec / 1000000ull;
+#endif
+}
+
 int ft2_api_init(int sampleRate) {
     api_lock();
     calcMiscReplayerVars();
@@ -77,18 +92,21 @@ int ft2_api_init(int sampleRate) {
 
 void ft2_api_play(void) {
     api_lock();
+    g_playbackStartMs = get_time_ms();
     pbPlaySong();
     api_unlock();
 }
 
 void ft2_api_play_pattern(void) {
     api_lock();
+    g_playbackStartMs = get_time_ms();
     pbPlayPtn();
     api_unlock();
 }
 
 void ft2_api_pause(void) {
     api_lock();
+    g_playbackStartMs = 0;
     songPlaying = false;
     playMode = PLAYMODE_IDLE;
     api_unlock();
@@ -96,6 +114,7 @@ void ft2_api_pause(void) {
 
 void ft2_api_stop(void) {
     api_lock();
+    g_playbackStartMs = 0;
     songPlaying = false;
     playMode = PLAYMODE_IDLE;
     stopVoices();
@@ -135,10 +154,30 @@ void ft2_api_get_sync_state(ft2_sync_state_t *outState) {
     outState->globalVolume = song.globalVolume;
     outState->repeatStart = song.songLoopStart;
 
-    // Calculate playback time with high precision sub-second fraction.
-    outState->playbackTimeSeconds = (double)song.playbackSeconds + ((double)song.playbackSecondsFrac56fp / 72057594037927936.0);
+    // Playback clock: wall-clock time since playback started (smooth, always iterates).
+    if (songPlaying && g_playbackStartMs > 0) {
+        outState->playbackTimeSeconds = (double)(get_time_ms() - g_playbackStartMs) / 1000.0;
+    } else {
+        outState->playbackTimeSeconds = 0.0;
+    }
+    outState->visibleChannels = g_visibleChannels;
 
     api_unlock();
+}
+
+void ft2_api_set_visible_channels(int count) {
+    if (count < 4) count = 4;
+    if (count > MAX_CHANNELS) count = MAX_CHANNELS;
+    api_lock();
+    g_visibleChannels = count;
+    api_unlock();
+}
+
+int ft2_api_get_visible_channels(void) {
+    api_lock();
+    int res = g_visibleChannels;
+    api_unlock();
+    return res;
 }
 
 void ft2_api_get_module_name(char *outName, size_t maxLen) {
@@ -611,6 +650,7 @@ void ft2_api_trigger_note(int ch, uint8_t note, uint8_t instNum, uint8_t vol) {
         allocateInstr((int16_t)instNum);
     }
     playTone((uint8_t)ch, (uint8_t)instNum, note, vol > 0 ? (int8_t)vol : -1, 0, 0);
+    updateVoices();
     api_unlock();
 }
 
@@ -618,6 +658,8 @@ void ft2_api_note_off(int ch) {
     if (ch < 0 || ch >= MAX_CHANNELS) return;
     api_lock();
     playTone((uint8_t)ch, 0, NOTE_OFF, -1, 0, 0);
+    stopVoice(ch);
+    updateVoices();
     api_unlock();
 }
 
@@ -801,6 +843,7 @@ int ft2_api_load_module(const uint8_t *data, size_t length) {
                     smp->loopStart = (smp->flags & SAMPLE_16BIT) ? (smpHdrs[s].loopStart / 2) : smpHdrs[s].loopStart;
                     smp->loopLength = (smp->flags & SAMPLE_16BIT) ? (smpHdrs[s].loopLength / 2) : smpHdrs[s].loopLength;
                     memcpy(smp->name, smpHdrs[s].name, 22);
+                    smp->name[22] = '\0';
 
                     if (len > 0 && pos + len <= length) {
                         int8_t *sBuffer = (int8_t *)malloc(len + SAMPLE_PAD_LENGTH);
@@ -1070,6 +1113,53 @@ int ft2_api_set_instrument_params(int instNum, const ft2_instrument_params_t *in
     smp->relativeNote = (int8_t)inParams->relativeNote;
     ins->fadeout = (uint16_t)inParams->fadeout;
 
+    api_unlock();
+    return 0;
+}
+
+int ft2_api_get_sample_map(int instNum, uint8_t *outMap, int maxNotes) {
+    if (!outMap || instNum < 1 || instNum > MAX_INST || maxNotes <= 0) return -1;
+    memset(outMap, 0, (size_t)maxNotes);
+
+    api_lock();
+    instr_t *ins = instr[instNum];
+    if (ins != NULL) {
+        int count = maxNotes < 96 ? maxNotes : 96;
+        memcpy(outMap, ins->note2SampleLUT, (size_t)count);
+    }
+    api_unlock();
+    return 0;
+}
+
+int ft2_api_set_sample_map(int instNum, const uint8_t *inMap, int maxNotes) {
+    if (!inMap || instNum < 1 || instNum > MAX_INST || maxNotes <= 0) return -1;
+
+    api_lock();
+    if (instr[instNum] == NULL) {
+        allocateInstr((int16_t)instNum);
+    }
+
+    instr_t *ins = instr[instNum];
+    if (ins != NULL) {
+        int count = maxNotes < 96 ? maxNotes : 96;
+        memcpy(ins->note2SampleLUT, inMap, (size_t)count);
+    }
+    api_unlock();
+    return 0;
+}
+
+int ft2_api_set_note_sample(int instNum, int note, uint8_t smpNum) {
+    if (instNum < 1 || instNum > MAX_INST || note < 1 || note > 96) return -1;
+
+    api_lock();
+    if (instr[instNum] == NULL) {
+        allocateInstr((int16_t)instNum);
+    }
+
+    instr_t *ins = instr[instNum];
+    if (ins != NULL) {
+        ins->note2SampleLUT[note - 1] = smpNum & 0xF;
+    }
     api_unlock();
     return 0;
 }

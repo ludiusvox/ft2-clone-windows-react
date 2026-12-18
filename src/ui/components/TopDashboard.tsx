@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { ViewMode, SyncState, ModuleInfo } from '../App';
 import { Play, Square, HardDrive, Settings, Info, SlidersHorizontal, Activity, ArrowUp, ArrowDown, Maximize, CircleHelp } from 'lucide-react';
 import { toggleFullscreen } from '../utils/fullscreen';
+import logoUrl from '../../../ai_studio_code.svg';
 
 interface Props {
   viewMode: ViewMode;
@@ -14,6 +15,7 @@ interface Props {
   selectedSample: number;
   setSelectedSample: (n: number) => void;
   onPatternChange?: (patt: number) => void;
+  onScopeCountChange?: (count: number) => void;
 }
 
 function formatTime(totalSeconds?: number): string {
@@ -24,8 +26,34 @@ function formatTime(totalSeconds?: number): string {
   return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${tenths}`;
 }
 
-export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, selectedInstr, setSelectedInstr, selectedSample, setSelectedSample, onPatternChange }: Props) {
+const TimeDisplay = ({ isPlaying, syncTimeSeconds }: { isPlaying: boolean, syncTimeSeconds: number }) => {
+  const [time, setTime] = useState(syncTimeSeconds);
+
+  useEffect(() => {
+    let frameId: number;
+    const startPerf = performance.now();
+    const startSync = syncTimeSeconds;
+
+    const update = () => {
+      setTime(startSync + (performance.now() - startPerf) / 1000);
+      frameId = requestAnimationFrame(update);
+    };
+
+    if (isPlaying) {
+      frameId = requestAnimationFrame(update);
+    } else {
+      setTime(syncTimeSeconds);
+    }
+
+    return () => cancelAnimationFrame(frameId);
+  }, [isPlaying, syncTimeSeconds]);
+
+  return <strong className="text-accent font-bold font-mono">{formatTime(time)}</strong>;
+};
+
+export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, selectedInstr, setSelectedInstr, selectedSample, setSelectedSample, onPatternChange, onScopeCountChange }: Props) {
   const [patternRows, setPatternRows] = useState<number>(64);
+  const [scopeCount, setScopeCount] = useState<number>(32);
   const [editAddStep, setEditAddStep] = useState<number>(1);
   const [orderScrollOffset, setOrderScrollOffset] = useState<number>(0);
   const [activeListTab, setActiveListTab] = useState<'instr' | 'smp'>('instr');
@@ -36,7 +64,7 @@ export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, sel
     const names: string[] = [];
     for (let i = 0; i < 16; i++) {
       try {
-        const name = await invoke<string>('get_sample_name', { inst_num: selectedInstr, smp_num: i });
+        const name = await invoke<string>('get_sample_name', { instNum: selectedInstr, smpNum: i });
         names.push(name || '');
       } catch (err) {
         names.push('');
@@ -49,7 +77,7 @@ export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, sel
     if (activeListTab === 'smp') {
       fetchSampleNames();
     }
-  }, [selectedInstr, activeListTab, fetchSampleNames]);
+  }, [selectedInstr, activeListTab, moduleInfo, fetchSampleNames]);
 
   // Local values for instant UI feedback & queued rapid clicks
   const [localBpm, setLocalBpm] = useState<number>(syncState.bpm);
@@ -305,13 +333,23 @@ export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, sel
   };
 
   const handleExpandPattern = () => {
-    invoke('expand_pattern', { patt: syncState.current_pattern });
-    fetchPatternRows(syncState.current_pattern);
+    // Expd. adds 2 oscilloscope channels (max 32)
+    setScopeCount(prev => {
+      const next = Math.min(32, prev + 2);
+      invoke('set_visible_channels', { count: next });
+      if (onScopeCountChange) onScopeCountChange(next);
+      return next;
+    });
   };
 
   const handleShrinkPattern = () => {
-    invoke('shrink_pattern', { patt: syncState.current_pattern });
-    fetchPatternRows(syncState.current_pattern);
+    // Srnk. removes 2 oscilloscope channels (min 4)
+    setScopeCount(prev => {
+      const next = Math.max(4, prev - 2);
+      invoke('set_visible_channels', { count: next });
+      if (onScopeCountChange) onScopeCountChange(next);
+      return next;
+    });
   };
 
   // Global Volume controls
@@ -457,8 +495,8 @@ export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, sel
       {/* 2. Replayer Settings & Banner Box */}
       <div className="flex-1 min-w-[180px] modern-panel p-2 flex flex-col justify-between shrink-0">
         <div className="bg-panel border border-border p-1.5 rounded text-center relative group">
+          <img src={logoUrl} alt="Vox Tracker based on FT2 Logo" className="h-16 w-full object-contain mb-1" />
           <h1 className="text-sm font-black text-accent tracking-widest uppercase truncate">{moduleName}</h1>
-          <p className="text-[10px] text-textDim tracking-wider">FASTTRACKER II CLONE</p>
         </div>
 
         <div className="flex flex-col gap-1.5 font-mono">
@@ -557,7 +595,7 @@ export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, sel
 
           <div className="flex items-center gap-1 text-[11px] text-text shrink-0">
             <span className="text-textDim text-[10px]">Time</span>
-            <strong className="text-accent font-bold font-mono">{formatTime(syncState.playback_time_seconds)}</strong>
+            <TimeDisplay isPlaying={syncState.is_playing} syncTimeSeconds={syncState.playback_time_seconds} />
           </div>
         </div>
       </div>
@@ -578,7 +616,7 @@ export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, sel
           <div className="grid grid-cols-3 gap-1">
             <button
               className={`modern-btn !px-1 py-1 flex items-center justify-center gap-1 text-[11px] ${
-                syncState.is_playing ? 'modern-btn-active bg-accent text-white font-bold shadow' : ''
+                syncState.is_playing ? 'modern-btn-active bg-orange-600/80 text-white font-bold shadow border border-orange-500/50 ring-1 ring-orange-400/30' : ''
               }`}
               onClick={playSong}
               title="Play Song"
@@ -587,7 +625,7 @@ export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, sel
             </button>
             <button
               className={`modern-btn !px-1 py-1 flex items-center justify-center gap-1 text-[11px] ${
-                syncState.is_playing ? 'bg-accent/70 text-white font-bold' : ''
+                syncState.is_playing ? 'bg-orange-600/60 text-white font-bold border border-orange-500/30' : ''
               }`}
               onClick={playPtn}
               title="Play Pattern"
@@ -618,6 +656,24 @@ export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, sel
               <button className={`modern-btn flex-1 !px-1 py-1 text-[10px] ${viewMode === 'help' ? 'modern-btn-active' : ''}`} onClick={() => setViewMode('help')}><CircleHelp size={10}/> Help</button>
               <button className={`modern-btn flex-1 !px-1 py-1 text-[10px] ${viewMode === 'about' ? 'modern-btn-active' : ''}`} onClick={() => setViewMode('about')}><Info size={10}/> Abt</button>
             </div>
+          </div>
+          <div className="flex items-center justify-between mt-2 pt-1 border-t border-border/50">
+            <span className="text-[10px] text-textDim font-bold uppercase">TB-808</span>
+            <label className="relative inline-flex items-center cursor-pointer">
+              <input type="checkbox" className="sr-only peer" onChange={async (e) => {
+                try {
+                  console.log('[UI LOG] Toggling TB-808:', e.target.checked);
+                  if (e.target.checked) {
+                    await invoke('open_tb808');
+                  } else {
+                    await invoke('close_tb808');
+                  }
+                } catch (err) {
+                  console.error('[UI LOG] open/close_tb808 failed:', err);
+                }
+              }} />
+              <div className="w-7 h-4 bg-black border border-border peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-textDim after:border-border after:border after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-orange-600 peer-checked:after:bg-white"></div>
+            </label>
           </div>
         </div>
       </div>
