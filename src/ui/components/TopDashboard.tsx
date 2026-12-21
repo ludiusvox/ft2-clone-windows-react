@@ -581,6 +581,36 @@ export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, sel
           </button>
         </div>
 
+        {/* Sheet music & TB-808 toggles */}
+        <div className="flex flex-col gap-1.5 font-mono">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] text-textDim font-bold uppercase" title="Toggle sheet music view (treble/bass clef staves)">Sheet</span>
+            <label className="relative inline-flex items-center cursor-pointer">
+              <input type="checkbox" className="sr-only peer" checked={viewMode === 'sheet'}
+                onChange={(e) => setViewMode(e.target.checked ? 'sheet' : 'pattern')} />
+              <div className="w-7 h-4 bg-black border border-border peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-textDim after:border-border after:border after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-orange-600 peer-checked:after:bg-white"></div>
+            </label>
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] text-textDim font-bold uppercase">TB-808</span>
+            <label className="relative inline-flex items-center cursor-pointer">
+              <input type="checkbox" className="sr-only peer" onChange={async (e) => {
+                try {
+                  console.log('[UI LOG] Toggling TB-808:', e.target.checked);
+                  if (e.target.checked) {
+                    await invoke('open_tb808');
+                  } else {
+                    await invoke('close_tb808');
+                  }
+                } catch (err) {
+                  console.error('[UI LOG] open/close_tb808 failed:', err);
+                }
+              }} />
+              <div className="w-7 h-4 bg-black border border-border peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-textDim after:border-border after:border after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-orange-600 peer-checked:after:bg-white"></div>
+            </label>
+          </div>
+        </div>
+
         {/* Global Volume & Clock */}
         <div className="border-t border-border pt-1 mt-1 font-mono flex items-center justify-between select-none">
           <div
@@ -667,24 +697,6 @@ export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, sel
               <button className={`modern-btn flex-1 !px-1 py-1 text-[10px] ${viewMode === 'help' ? 'modern-btn-active' : ''}`} onClick={() => setViewMode('help')}><CircleHelp size={10}/> Help</button>
               <button className={`modern-btn flex-1 !px-1 py-1 text-[10px] ${viewMode === 'about' ? 'modern-btn-active' : ''}`} onClick={() => setViewMode('about')}><Info size={10}/> Abt</button>
             </div>
-          </div>
-          <div className="flex items-center justify-between mt-2 pt-1 border-t border-border/50">
-            <span className="text-[10px] text-textDim font-bold uppercase">TB-808</span>
-            <label className="relative inline-flex items-center cursor-pointer">
-              <input type="checkbox" className="sr-only peer" onChange={async (e) => {
-                try {
-                  console.log('[UI LOG] Toggling TB-808:', e.target.checked);
-                  if (e.target.checked) {
-                    await invoke('open_tb808');
-                  } else {
-                    await invoke('close_tb808');
-                  }
-                } catch (err) {
-                  console.error('[UI LOG] open/close_tb808 failed:', err);
-                }
-              }} />
-              <div className="w-7 h-4 bg-black border border-border peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-textDim after:border-border after:border after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-orange-600 peer-checked:after:bg-white"></div>
-            </label>
           </div>
         </div>
       </div>

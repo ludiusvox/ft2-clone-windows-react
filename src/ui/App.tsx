@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { TopDashboard } from './components/TopDashboard';
 import { Scopes } from './components/Scopes';
 import { PatternGrid } from './components/PatternGrid';
+import { SheetMusic } from './components/SheetMusic';
 import { SampleEditor } from './components/SampleEditor';
 import { InstrumentEditor } from './components/InstrumentEditor';
 import { Config } from './components/views/Config';
@@ -41,7 +42,7 @@ export interface SyncState {
   orders?: number[];
 }
 
-export type ViewMode = 'pattern' | 'sample' | 'disk' | 'instr' | 'config' | 'help' | 'about' | 'nibbles';
+export type ViewMode = 'pattern' | 'sheet' | 'sample' | 'disk' | 'instr' | 'config' | 'help' | 'about' | 'nibbles';
 
 function App() {
   const [viewMode, setViewMode] = useState<ViewMode>('pattern');
@@ -204,6 +205,15 @@ function App() {
       {/* Bottom Half */}
       {viewMode === 'pattern' && (
         <PatternGrid
+          currentRow={syncState.pattern_row}
+          currentPattern={syncState.is_playing ? syncState.current_pattern : activePattern}
+          numChannels={syncState.num_channels}
+          isPlaying={syncState.is_playing}
+          midiRecording={midiRecording}
+        />
+      )}
+      {viewMode === 'sheet' && (
+        <SheetMusic
           currentRow={syncState.pattern_row}
           currentPattern={syncState.is_playing ? syncState.current_pattern : activePattern}
           numChannels={syncState.num_channels}
