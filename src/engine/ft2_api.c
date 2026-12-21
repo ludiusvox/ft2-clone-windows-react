@@ -4,6 +4,7 @@
 #include "ft2_replayer.h"
 #include "ft2_tables.h"
 #include "ft2_structs.h"
+#include "ft2_midi.h"
 #include "mixer/ft2_mix.h"
 
 #include <stdio.h>
@@ -59,6 +60,11 @@ static inline bool api_trylock(void) {
 }
 #endif
 
+// Exported engine lock for engine-internal modules (ft2_midi.c).
+// Recursive on both Windows (CRITICAL_SECTION) and POSIX (PTHREAD_MUTEX_RECURSIVE).
+void ft2_api_lock_engine(void) { api_lock(); }
+void ft2_api_unlock_engine(void) { api_unlock(); }
+
 // --- Playback clock (wall-clock based, drives the UI "Time" display) ---
 static uint64_t g_playbackStartMs = 0;      // 0 = stopped
 static int g_visibleChannels = 32;           // number of channel scopes/pattern columns shown
@@ -77,6 +83,7 @@ int ft2_api_init(int sampleRate) {
     api_lock();
     calcMiscReplayerVars();
     setupReplayer();
+    ft2_midi_init();
     audio.freq = (sampleRate > 0) ? sampleRate : 48000;
     audio.linearPeriodsFlag = true;
     note2PeriodLUT = linearPeriodLUT;
@@ -118,6 +125,7 @@ void ft2_api_stop(void) {
     songPlaying = false;
     playMode = PLAYMODE_IDLE;
     stopVoices();
+    ft2_midi_all_off();
     setSongPos(0, 0, RESET_SONG_TICK);
     api_unlock();
 }
@@ -749,6 +757,7 @@ int ft2_api_load_module(const uint8_t *data, size_t length) {
         song.songLength = numOrders;
         song.songLoopStart = h->songLoopStart;
         song.numChannels = numChannels;
+        ft2_midi_on_module_load(); // MIDI voice pool starts above the module's channels
         song.speed = speed ? speed : 6;
         song.BPM = bpm ? bpm : 125;
         song.initialSpeed = song.speed;
@@ -893,6 +902,7 @@ int ft2_api_load_module(const uint8_t *data, size_t length) {
         if (channels > 0) {
             if (channels > MAX_CHANNELS) channels = MAX_CHANNELS;
             song.numChannels = channels;
+            ft2_midi_on_module_load(); // MIDI voice pool starts above the module's channels
             song.speed = 6;
             song.BPM = 125;
             song.initialSpeed = 6;

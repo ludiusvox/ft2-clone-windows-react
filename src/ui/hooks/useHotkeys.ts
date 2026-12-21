@@ -1,8 +1,15 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { toggleFullscreen } from '../utils/fullscreen';
 
-export function useHotkeys() {
+export interface HotkeyCallbacks {
+  onToggleMidiRecord?: () => void;
+}
+
+export function useHotkeys(callbacks: HotkeyCallbacks = {}) {
+  const cbRef = useRef(callbacks);
+  cbRef.current = callbacks;
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // Don't intercept shortcuts if the user is typing in a text box
@@ -42,7 +49,7 @@ export function useHotkeys() {
 
         case 'ShiftRight':
           e.preventDefault();
-          console.log("Rec Pattern requested");
+          cbRef.current.onToggleMidiRecord?.();
           break;
 
         case 'F9':

@@ -20,6 +20,7 @@ export interface AppConfig {
   midiDevice: string;
   midiEnabled: boolean;
   recordVelocity: boolean;
+  midiPolyphony: number;
   preciseBpm: boolean;
   showNoteNames: boolean;
   autoAdvanceRow: boolean;
@@ -42,6 +43,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   midiDevice: 'Default',
   midiEnabled: true,
   recordVelocity: true,
+  midiPolyphony: 8,
   preciseBpm: true,
   showNoteNames: true,
   autoAdvanceRow: true,

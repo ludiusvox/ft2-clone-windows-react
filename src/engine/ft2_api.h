@@ -138,6 +138,10 @@ int ft2_api_get_sample_map(int instNum, uint8_t *outMap, int maxNotes);
 int ft2_api_set_sample_map(int instNum, const uint8_t *inMap, int maxNotes);
 int ft2_api_set_note_sample(int instNum, int note, uint8_t smpNum);
 
+// Engine lock (recursive), exported for engine-internal modules (ft2_midi.c)
+void ft2_api_lock_engine(void);
+void ft2_api_unlock_engine(void);
+
 // Oscilloscope API
 typedef struct {
     uint8_t active;

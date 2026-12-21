@@ -8,6 +8,7 @@ interface Props {
   currentPattern: number;
   numChannels?: number;
   isPlaying?: boolean;
+  midiRecording?: boolean;
 }
 
 type CellCoord = { row: number; ch: number; col: number };
@@ -54,13 +55,10 @@ export function formatEfx(efx: number, efxParam: number): string {
   return `${efxChar}${paramHex}`;
 }
 
-// Piano key mapping (ZXC... for lower octave, QWE... for upper octave)
-const PIANO_KEYS: Record<string, string> = {
-  'z': 'C-4', 's': 'C#4', 'x': 'D-4', 'd': 'D#4', 'c': 'E-4', 'v': 'F-4', 'g': 'F#4', 'b': 'G-4', 'h': 'G#4', 'n': 'A-4', 'j': 'A#4', 'm': 'B-4', ',': 'C-5',
-  'q': 'C-5', '2': 'C#5', 'w': 'D-5', '3': 'D#5', 'e': 'E-5', 'r': 'F-5', '5': 'F#5', 't': 'G-5', '6': 'G#5', 'y': 'A-5', '7': 'A#5', 'u': 'B-5', 'i': 'C-6'
-};
+// Note entry is done with a MIDI controller (see ft2_midi.c), not the PC
+// keyboard — the old Z/X/C piano-key mapping was removed on purpose.
 
-export function PatternGrid({ currentRow, currentPattern, numChannels: propNumChannels, isPlaying = false }: Props) {
+export function PatternGrid({ currentRow, currentPattern, numChannels: propNumChannels, isPlaying = false, midiRecording = false }: Props) {
   const [config] = useAppConfig();
 
   // Support up to 32 channels or config setting
@@ -106,6 +104,13 @@ export function PatternGrid({ currentRow, currentPattern, numChannels: propNumCh
   useEffect(() => {
     fetchPatternData();
   }, [fetchPatternData, currentPattern]);
+
+  // While MIDI recording, poll the engine so freshly recorded cells show up live
+  useEffect(() => {
+    if (!midiRecording) return;
+    const id = setInterval(() => { fetchPatternData(); }, 500);
+    return () => clearInterval(id);
+  }, [midiRecording, fetchPatternData]);
 
   const horizontalScrollRef = useRef<HTMLDivElement>(null);
 
@@ -200,11 +205,6 @@ export function PatternGrid({ currentRow, currentPattern, numChannels: propNumCh
       if (cursor.col === 1) cell.inst = '==';
       if (cursor.col === 2) cell.vol = '==';
       if (cursor.col === 3) cell.eff = '===';
-      edited = true;
-    }
-
-    if (cursor.col === 0 && PIANO_KEYS[key]) {
-      cell.note = PIANO_KEYS[key];
       edited = true;
     }
 

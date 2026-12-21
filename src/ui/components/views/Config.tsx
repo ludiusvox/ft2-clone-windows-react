@@ -372,6 +372,19 @@ export function Config() {
             </div>
           ))}
         </div>
+        <div className="flex items-center gap-2 mt-2">
+          <span className="text-textDim">MIDI polyphony voices:</span>
+          <button
+            className="modern-btn !px-2 !py-0.5 text-[11px]"
+            onClick={() => setAppConfig({ midiPolyphony: Math.max(1, config.midiPolyphony - 1) })}
+          >-</button>
+          <span className="font-mono w-6 text-center">{config.midiPolyphony}</span>
+          <button
+            className="modern-btn !px-2 !py-0.5 text-[11px]"
+            onClick={() => setAppConfig({ midiPolyphony: Math.min(32, config.midiPolyphony + 1) })}
+          >+</button>
+          <span className="text-textDim">additional channels for MIDI voices (song channel count grows to fit)</span>
+        </div>
         <div className="flex flex-col gap-1 mt-2">
           <label className="flex items-center gap-2 cursor-pointer hover:text-white">
             <input

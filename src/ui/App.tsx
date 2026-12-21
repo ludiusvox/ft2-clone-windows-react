@@ -10,6 +10,7 @@ import { Config } from './components/views/Config';
 import { Help } from './components/views/Help';
 import { DiskOp, About, Nibbles } from './components/views/Placeholders';
 import { useHotkeys } from './hooks/useHotkeys';
+import { useAppConfig } from './config/settings';
 
 export interface ModuleInfo {
   name: string;
@@ -43,7 +44,6 @@ export interface SyncState {
 export type ViewMode = 'pattern' | 'sample' | 'disk' | 'instr' | 'config' | 'help' | 'about' | 'nibbles';
 
 function App() {
-  useHotkeys();
   const [viewMode, setViewMode] = useState<ViewMode>('pattern');
   const [activePattern, setActivePattern] = useState<number>(0);
   const [syncState, setSyncState] = useState<SyncState>({
@@ -55,6 +55,11 @@ function App() {
   const [moduleInfo, setModuleInfo] = useState<ModuleInfo | null>(null);
   const [selectedInstr, setSelectedInstr] = useState<number>(1);
   const [selectedSample, setSelectedSample] = useState<number>(0);
+  const [config] = useAppConfig();
+  const [midiRecording, setMidiRecording] = useState<boolean>(false);
+  const toggleMidiRecord = useCallback(() => setMidiRecording(prev => !prev), []);
+
+  useHotkeys({ onToggleMidiRecord: toggleMidiRecord });
 
   const fetchModuleInfo = useCallback(async () => {
     try {
@@ -142,6 +147,30 @@ function App() {
     };
   }, []);
 
+  // --- MIDI input wiring: push settings to the Rust backend / C engine ---
+  useEffect(() => {
+    invoke('set_midi_input', { enabled: config.midiEnabled, device: config.midiDevice })
+      .catch((err) => console.error('MIDI input setup failed:', err));
+  }, [config.midiEnabled, config.midiDevice]);
+
+  useEffect(() => {
+    invoke('set_midi_record_velocity', { on: config.recordVelocity }).catch(() => {});
+  }, [config.recordVelocity]);
+
+  useEffect(() => {
+    invoke('set_midi_polyphony', { voices: config.midiPolyphony }).catch(() => {});
+  }, [config.midiPolyphony]);
+
+  useEffect(() => {
+    invoke('set_midi_instrument', { inst: selectedInstr }).catch(() => {});
+  }, [selectedInstr]);
+
+  useEffect(() => {
+    invoke('set_midi_record', { on: midiRecording }).catch(() => {});
+    // Record mode runs the pattern like song mode does: make sure playback is running
+    if (midiRecording) invoke('start_playback').catch(() => {});
+  }, [midiRecording]);
+
   const handleModuleLoaded = (info: ModuleInfo) => {
     setModuleInfo(info);
     const firstPatt = info.orders && info.orders.length > 0 ? info.orders[0] : 0;
@@ -164,6 +193,8 @@ function App() {
         setSelectedSample={setSelectedSample}
         onPatternChange={setActivePattern}
         onScopeCountChange={setScopeCount}
+        midiRecording={midiRecording}
+        onToggleMidiRecord={toggleMidiRecord}
       />
 
       {/* Middle Scopes */}
@@ -176,6 +207,7 @@ function App() {
           currentPattern={syncState.is_playing ? syncState.current_pattern : activePattern}
           numChannels={syncState.num_channels}
           isPlaying={syncState.is_playing}
+          midiRecording={midiRecording}
         />
       )}
       {viewMode === 'sample' && <SampleEditor selectedInstr={selectedInstr} selectedSample={selectedSample} moduleInfo={moduleInfo} />}

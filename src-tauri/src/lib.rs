@@ -1,7 +1,7 @@
 use std::ffi::{c_char, c_int};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::{Emitter, Manager};
@@ -176,6 +176,17 @@ extern "C" {
     fn ft2_api_get_sample_map(inst_num: c_int, out_map: *mut u8, max_notes: c_int) -> c_int;
     fn ft2_api_set_sample_map(inst_num: c_int, in_map: *const u8, max_notes: c_int) -> c_int;
     fn ft2_api_set_note_sample(inst_num: c_int, note: c_int, smp_num: u8) -> c_int;
+
+    // MIDI input layer (ft2_midi.c)
+    fn ft2_midi_set_enabled(enabled: bool);
+    fn ft2_midi_note_on(midi_ch: u8, note: u8, vel: u8);
+    fn ft2_midi_note_off(midi_ch: u8, note: u8);
+    fn ft2_midi_sustain(down: bool);
+    fn ft2_midi_all_off();
+    fn ft2_midi_set_instrument(inst: u8);
+    fn ft2_midi_set_record_velocity(on: bool);
+    fn ft2_midi_set_record(on: bool);
+    fn ft2_midi_set_polyphony(voices: c_int);
 }
 
 #[repr(C)]
@@ -224,8 +235,116 @@ struct AudioState {
     _stream: Option<cpal::Stream>,
 }
 
-struct MidiState {
-    _conn: Option<MidiInputConnection<()>>,
+// --- MIDI input (hardware controllers) ---
+// The midir connection lives here for the process lifetime; the set_midi_input
+// command connects/disconnects it. The winmm backend delivers one complete
+// message per callback invocation.
+static MIDI_IN_CONN: Mutex<Option<MidiInputConnection<()>>> = Mutex::new(None);
+
+fn handle_midi_bytes(_timestamp: u64, bytes: &[u8], _data: &mut ()) {
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let status = bytes[i];
+        if status & 0x80 == 0 {
+            i += 1; // stray running-status data byte
+            continue;
+        }
+        let cmd = status & 0xF0;
+        let chan = (status & 0x0F) as u8;
+        match cmd {
+            0x90 => {
+                // note on (vel 0 = note off, per spec)
+                if i + 2 >= bytes.len() { break; }
+                let note = bytes[i + 1];
+                let vel = bytes[i + 2];
+                unsafe {
+                    if vel == 0 { ft2_midi_note_off(chan, note); }
+                    else { ft2_midi_note_on(chan, note, vel); }
+                }
+                i += 3;
+            }
+            0x80 => {
+                // note off
+                if i + 1 >= bytes.len() { break; }
+                unsafe { ft2_midi_note_off(chan, bytes[i + 1]); }
+                i += 3;
+            }
+            0xB0 => {
+                // control change
+                if i + 2 >= bytes.len() { break; }
+                let cc = bytes[i + 1];
+                let val = bytes[i + 2];
+                unsafe {
+                    match cc {
+                        64 => ft2_midi_sustain(val >= 64),
+                        120..=127 => ft2_midi_all_off(), // all-sound-off / reset-all
+                        _ => {}
+                    }
+                }
+                i += 3;
+            }
+            0xC0 | 0xD0 => i += 2, // program change / channel pressure: unused
+            0xE0 => i += 3,         // pitch bend: later
+            _ => i += 1,            // system messages (sysex, timing clock): skip
+        }
+    }
+}
+
+#[tauri::command]
+fn set_midi_input(enabled: bool, device: Option<String>) -> Result<(), String> {
+    let mut guard = MIDI_IN_CONN.lock().map_err(|e| e.to_string())?;
+    *guard = None; // dropping the old connection closes the port
+    unsafe { ft2_midi_set_enabled(enabled); }
+    if !enabled {
+        return Ok(());
+    }
+
+    let midi_in = MidiInput::new("FT2 Clone").map_err(|e| format!("Failed to init MIDI input: {e}"))?;
+    let ports = midi_in.ports();
+    if ports.is_empty() {
+        return Err("No MIDI input ports found".to_string());
+    }
+
+    // Pick the configured device by name, else fall back to the first port
+    let mut idx = 0usize;
+    if let Some(name) = device.as_deref() {
+        if !name.is_empty() && name != "Default" {
+            for (n, p) in ports.iter().enumerate() {
+                if midi_in.port_name(p).map(|pn| pn == name).unwrap_or(false) {
+                    idx = n;
+                    break;
+                }
+            }
+        }
+    }
+    let port = &ports[idx];
+    let port_name = midi_in.port_name(port).unwrap_or_else(|_| "MIDI".to_string());
+    let conn = midi_in
+        .connect(port, &port_name, handle_midi_bytes, ())
+        .map_err(|e| format!("Failed to connect MIDI input '{port_name}': {e}"))?;
+    *guard = Some(conn);
+    eprintln!("[MIDI] connected to '{port_name}'");
+    Ok(())
+}
+
+#[tauri::command]
+fn set_midi_instrument(inst: i32) {
+    unsafe { ft2_midi_set_instrument(inst.clamp(0, 128) as u8); }
+}
+
+#[tauri::command]
+fn set_midi_record_velocity(on: bool) {
+    unsafe { ft2_midi_set_record_velocity(on); }
+}
+
+#[tauri::command]
+fn set_midi_record(on: bool) {
+    unsafe { ft2_midi_set_record(on); }
+}
+
+#[tauri::command]
+fn set_midi_polyphony(voices: i32) {
+    unsafe { ft2_midi_set_polyphony(voices); }
 }
 
 // --- Tauri Commands ---
@@ -857,7 +976,6 @@ pub fn run() {
         let _ = stream.play();
     }
     let _audio_state = AudioState { _stream: audio_stream };
-    let _midi_state = Arc::new(Mutex::new(MidiState { _conn: None }));
 
     tauri::Builder::default()
         .setup(|app| {
@@ -957,6 +1075,11 @@ pub fn run() {
             get_sample_length,
             get_audio_devices,
             get_midi_input_devices,
+            set_midi_input,
+            set_midi_instrument,
+            set_midi_record_velocity,
+            set_midi_record,
+            set_midi_polyphony,
             list_directory,
             create_directory,
             delete_entry,
@@ -1061,6 +1184,36 @@ mod tests {
         assert_eq!(get_pattern_num_rows(0), 32);
         set_pattern_num_rows(0, 64);
         assert_eq!(get_pattern_num_rows(0), 64);
+    }
+
+    #[test]
+    fn test_midi_note_on_maps_and_records() {
+        let _engine = lock_engine();
+        unsafe { ft2_api_init(48000); }
+        set_song_length(1);
+        unsafe {
+            ft2_midi_set_enabled(true);
+            ft2_midi_set_polyphony(8);
+            ft2_midi_set_record(true);
+        }
+        unsafe { ft2_api_play(); }
+        unsafe { ft2_midi_note_on(0, 60, 127); } // middle C -> FT2 note 49 (C-4)
+
+        // The MIDI voice pool starts above the module's 8 channels
+        let cell = get_pattern_cell(0, 0, 8);
+        assert_eq!(cell.note, 49);
+        assert_eq!(cell.instr, 1);
+        assert_eq!(cell.vol, 0x50); // vel 127 -> volume 64 -> volume column 0x50
+
+        let state = get_sync_state();
+        assert_eq!(state.num_channels, 16); // 8 module channels + 8 MIDI voices
+
+        unsafe {
+            ft2_midi_note_off(0, 60);
+            ft2_midi_set_record(false);
+            ft2_midi_set_enabled(false);
+            ft2_api_stop();
+        }
     }
 
     #[test]

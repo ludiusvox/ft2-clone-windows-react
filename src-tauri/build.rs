@@ -1,6 +1,8 @@
 fn main() {
     println!("cargo:rerun-if-changed=../src/engine/ft2_api.c");
     println!("cargo:rerun-if-changed=../src/engine/ft2_api.h");
+    println!("cargo:rerun-if-changed=../src/engine/ft2_midi.c");
+    println!("cargo:rerun-if-changed=../src/engine/ft2_midi.h");
 
     // Vendored SDL2 2.32.10 (x64) for Windows lives in ../sdl2/.
     // On Windows, link against it explicitly; on Linux the system SDL2 is used.
@@ -41,6 +43,7 @@ fn main() {
 
     let mut cfg = cc::Build::new();
     cfg.file("../src/engine/ft2_api.c")
+        .file("../src/engine/ft2_midi.c")
         .file("../src/engine/ft2_audio.c")
         .file("../src/engine/ft2_replayer.c")
         .file("../src/engine/ft2_structs.c")

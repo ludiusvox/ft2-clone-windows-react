@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { ViewMode, SyncState, ModuleInfo } from '../App';
-import { Play, Square, HardDrive, Settings, Info, SlidersHorizontal, Activity, ArrowUp, ArrowDown, Maximize, CircleHelp } from 'lucide-react';
+import { Play, Square, HardDrive, Settings, Info, SlidersHorizontal, Activity, ArrowUp, ArrowDown, Maximize, CircleHelp, Circle } from 'lucide-react';
 import { toggleFullscreen } from '../utils/fullscreen';
 import logoUrl from '../../../ai_studio_code.svg';
 
@@ -16,6 +16,8 @@ interface Props {
   setSelectedSample: (n: number) => void;
   onPatternChange?: (patt: number) => void;
   onScopeCountChange?: (count: number) => void;
+  midiRecording?: boolean;
+  onToggleMidiRecord?: () => void;
 }
 
 function formatTime(totalSeconds?: number): string {
@@ -51,7 +53,7 @@ const TimeDisplay = ({ isPlaying, syncTimeSeconds }: { isPlaying: boolean, syncT
   return <strong className="text-accent font-bold font-mono">{formatTime(time)}</strong>;
 };
 
-export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, selectedInstr, setSelectedInstr, selectedSample, setSelectedSample, onPatternChange, onScopeCountChange }: Props) {
+export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, selectedInstr, setSelectedInstr, selectedSample, setSelectedSample, onPatternChange, onScopeCountChange, midiRecording = false, onToggleMidiRecord }: Props) {
   const [patternRows, setPatternRows] = useState<number>(64);
   const [scopeCount, setScopeCount] = useState<number>(32);
   const [editAddStep, setEditAddStep] = useState<number>(1);
@@ -613,7 +615,7 @@ export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, sel
               <Maximize size={10} />
             </button>
           </div>
-          <div className="grid grid-cols-3 gap-1">
+          <div className="grid grid-cols-4 gap-1">
             <button
               className={`modern-btn !px-1 py-1 flex items-center justify-center gap-1 text-[11px] ${
                 syncState.is_playing ? 'modern-btn-active bg-orange-600/80 text-white font-bold shadow border border-orange-500/50 ring-1 ring-orange-400/30' : ''
@@ -631,6 +633,15 @@ export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, sel
               title="Play Pattern"
             >
               <Play size={10}/> Ptn
+            </button>
+            <button
+              className={`modern-btn !px-1 py-1 flex items-center justify-center gap-1 text-[11px] ${
+                midiRecording ? 'bg-red-600 text-white font-bold border border-red-400 shadow ring-1 ring-red-500/40 animate-pulse' : ''
+              }`}
+              onClick={onToggleMidiRecord}
+              title="Record MIDI (Shift+Right Arrow)"
+            >
+              <Circle size={10} className={midiRecording ? 'fill-current' : ''}/> Rec
             </button>
             <button
               className={`modern-btn !px-1 py-1 flex items-center justify-center gap-1 text-[11px] ${
