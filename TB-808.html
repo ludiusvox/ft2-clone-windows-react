@@ -81,6 +81,33 @@
     box-shadow: 0 2px 0 #151517;
   }
   .util-btn.dark.active { background: var(--orange); color: #fff; }
+  .util-btn.rec-active { background: var(--pad-red) !important; color: #fff !important; box-shadow: 0 2px 0 #7c1d12; }
+
+  /* Live mixer meter row (MIX toggle) */
+  .mixer-row {
+    display: none;
+    grid-template-columns: repeat(12, 1fr);
+    background: #1c1c1e;
+    border-top: 1px solid #3c3c3f;
+  }
+  .mixer-row.visible { display: grid; }
+  .mixer-cell {
+    padding: 2px 5px 4px;
+    border-right: 1px solid #2c2c2f;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .mixer-cell:last-child { border-right: none; }
+  .mixer-label {
+    font-size: 7px;
+    font-weight: 800;
+    color: #8f8f94;
+    text-align: center;
+    letter-spacing: 0.5px;
+  }
+  .mixer-track { height: 5px; background: #0e0e10; border-radius: 2px; overflow: hidden; }
+  .mixer-fill { height: 100%; width: 0%; background: #46c463; border-radius: 2px; }
   .status-pill {
     background: #1b1b1d;
     border: 1px solid #3a3a3d;
@@ -557,6 +584,8 @@
       <button class="util-btn" id="btnReset">Reset</button>
       <button class="util-btn dark active" id="btnEngineSynth">Engine: WebAudio Analog 808</button>
       <button class="util-btn dark" id="btnEngineSamples">Engine: Open-Source Samples (Dirt-Samples)</button>
+      <button class="util-btn dark" id="btnRec" title="Record TB-808 master output to WAV">REC</button>
+      <button class="util-btn dark" id="btnMixer" title="Show live per-channel level meters">MIX</button>
     </div>
     <div class="top-bar-group">
       <button class="util-btn dark" id="btnPreset1">Preset 1: Electro</button>
@@ -754,6 +783,12 @@ class TR808AudioEngine {
     this.mode = 'synth'; // 'synth' | 'sample'
     this.sampleBuffers = new Map();
     this.samplesLoaded = false;
+
+    // Per-channel metering (MIX row): voice -> meterGain -> analyser -> masterGain
+    this._meterBuses = {};
+    this._analysers = {};
+    this._currentBus = null;
+    this._accentAt = -1e9;
   }
 
   resume() {
@@ -817,6 +852,7 @@ class TR808AudioEngine {
 
   // Main voice trigger: trackId in ['BD','SD','LT','MT','HT','RS','CP','CB','CY','OH','CH']
   trigger(trackId, time = this.ctx.currentTime, accented = false) {
+    if (accented) this._accentAt = performance.now();
     if (trackId === 'AC') return;
     const p = this.params[trackId];
     if (!p) return;
@@ -828,8 +864,10 @@ class TR808AudioEngine {
     // Resolve dual-voice switch (e.g., LC vs LT)
     const activeVoice = p.voice || trackId;
 
+    this._currentBus = this._meterBus(trackId);
     if (this.mode === 'sample' && this.sampleBuffers.has(activeVoice)) {
       this._playSample(activeVoice, time, gainLevel, p);
+      this._currentBus = null;
       return;
     }
 
@@ -849,9 +887,28 @@ class TR808AudioEngine {
       case 'CB': this._synthCowbell(time, gainLevel); break;
       case 'CY': this._synthCymbal(time, gainLevel, p.tone, p.decay); break;
       case 'OH': this._synthOpenHat(time, gainLevel, p.decay); break;
-      case 'CH': this._synthClosedHat(time, gainLevel); break;
+      case 'CH': this._synthClosedHat(time, gainLevel);
     }
+    this._currentBus = null;
   }
+
+  // Per-channel meter bus: lazily created gain -> analyser -> master
+  _meterBus(trackId) {
+    if (!this._meterBuses[trackId]) {
+      const g = this.ctx.createGain();
+      const an = this.ctx.createAnalyser();
+      an.fftSize = 256;
+      an.smoothingTimeConstant = 0.5;
+      g.connect(an);
+      an.connect(this.masterGain);
+      this._meterBuses[trackId] = g;
+      this._analysers[trackId] = an;
+    }
+    return this._meterBuses[trackId];
+  }
+
+  // Voice outputs route here: metered bus when triggered, master otherwise
+  _out() { return this._currentBus || this.masterGain; }
 
   _playSample(voice, time, gainLevel, p) {
     const src = this.ctx.createBufferSource();
@@ -872,7 +929,7 @@ class TR808AudioEngine {
     }
 
     src.connect(g);
-    g.connect(this.masterGain);
+    g.connect(this._out());
     src.start(time);
   }
 
@@ -910,7 +967,7 @@ class TR808AudioEngine {
     clickOsc.connect(clickGain);
     clickGain.connect(filter);
     filter.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(this._out());
 
     osc.start(t); osc.stop(t + dur + 0.02);
     clickOsc.start(t); clickOsc.stop(t + 0.02);
@@ -926,7 +983,7 @@ class TR808AudioEngine {
       osc.frequency.exponentialRampToValueAtTime(freq, t + 0.025);
       g.gain.setValueAtTime(lvl * (idx === 0 ? 0.55 : 0.35), t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
-      osc.connect(g); g.connect(this.masterGain);
+      osc.connect(g); g.connect(this._out());
       osc.start(t); osc.stop(t + 0.13);
     });
 
@@ -941,7 +998,7 @@ class TR808AudioEngine {
     ng.gain.setValueAtTime(lvl * (0.15 + snappy * 0.85), t);
     ng.gain.exponentialRampToValueAtTime(0.001, t + nDur);
 
-    noise.connect(hp); hp.connect(ng); ng.connect(this.masterGain);
+    noise.connect(hp); hp.connect(ng); ng.connect(this._out());
     noise.start(t); noise.stop(t + nDur + 0.02);
   }
 
@@ -953,7 +1010,7 @@ class TR808AudioEngine {
     osc.frequency.exponentialRampToValueAtTime(freq, t + 0.05);
     g.gain.setValueAtTime(lvl * 0.9, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    osc.connect(g); g.connect(this.masterGain);
+    osc.connect(g); g.connect(this._out());
     osc.start(t); osc.stop(t + dur + 0.02);
   }
 
@@ -965,7 +1022,7 @@ class TR808AudioEngine {
     osc.frequency.exponentialRampToValueAtTime(freq, t + 0.02);
     g.gain.setValueAtTime(lvl * 0.85, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    osc.connect(g); g.connect(this.masterGain);
+    osc.connect(g); g.connect(this._out());
     osc.start(t); osc.stop(t + dur + 0.02);
   }
 
@@ -976,7 +1033,7 @@ class TR808AudioEngine {
     osc.frequency.setValueAtTime(2480, t);
     g.gain.setValueAtTime(lvl * 0.65, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.032);
-    osc.connect(g); g.connect(this.masterGain);
+    osc.connect(g); g.connect(this._out());
     osc.start(t); osc.stop(t + 0.04);
   }
 
@@ -992,7 +1049,7 @@ class TR808AudioEngine {
     bp.Q.value = 2.0;
     g.gain.setValueAtTime(lvl * 0.85, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.028);
-    osc.connect(bp); bp.connect(g); g.connect(this.masterGain);
+    osc.connect(bp); bp.connect(g); g.connect(this._out());
     osc.start(t); osc.stop(t + 0.035);
   }
 
@@ -1006,7 +1063,7 @@ class TR808AudioEngine {
     g.gain.setValueAtTime(0.001, t);
     g.gain.linearRampToValueAtTime(lvl * 0.55, t + 0.008);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.042);
-    src.connect(hp); hp.connect(g); g.connect(this.masterGain);
+    src.connect(hp); hp.connect(g); g.connect(this._out());
     src.start(t); src.stop(t + 0.05);
   }
 
@@ -1030,7 +1087,7 @@ class TR808AudioEngine {
       }
     });
 
-    src.connect(bp); bp.connect(g); g.connect(this.masterGain);
+    src.connect(bp); bp.connect(g); g.connect(this._out());
     src.start(t); src.stop(t + 0.30);
   }
 
@@ -1052,7 +1109,7 @@ class TR808AudioEngine {
       osc.connect(bp);
       osc.start(t); osc.stop(t + 0.34);
     });
-    bp.connect(g); g.connect(this.masterGain);
+    bp.connect(g); g.connect(this._out());
   }
 
   // 6-oscillator metallic network shared by CY / OH / CH
@@ -1079,7 +1136,7 @@ class TR808AudioEngine {
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(lvl * 0.52, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    bus.connect(hp); hp.connect(g); g.connect(this.masterGain);
+    bus.connect(hp); hp.connect(g); g.connect(this._out());
   }
 
   _synthOpenHat(t, lvl, decay) {
@@ -1092,7 +1149,7 @@ class TR808AudioEngine {
     g.gain.setValueAtTime(lvl * 0.55, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
     this._activeOHGain = g;
-    bus.connect(hp); hp.connect(g); g.connect(this.masterGain);
+    bus.connect(hp); hp.connect(g); g.connect(this._out());
   }
 
   _synthClosedHat(t, lvl) {
@@ -1109,7 +1166,7 @@ class TR808AudioEngine {
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(lvl * 0.6, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    bus.connect(hp); hp.connect(g); g.connect(this.masterGain);
+    bus.connect(hp); hp.connect(g); g.connect(this._out());
   }
 }
 
@@ -1740,6 +1797,180 @@ channelSpecs.forEach(spec => {
   strip.appendChild(botBtn);
   channelsGrid.appendChild(strip);
 });
+
+/* --- Live Mixer Meter Row (MIX toggle) --- */
+const mixerRow = document.createElement('div');
+mixerRow.className = 'mixer-row';
+const meterFills = {};
+channelSpecs.forEach(spec => {
+  const cell = document.createElement('div');
+  cell.className = 'mixer-cell';
+  const lbl = document.createElement('span');
+  lbl.className = 'mixer-label';
+  lbl.textContent = spec.id;
+  const track = document.createElement('div');
+  track.className = 'mixer-track';
+  const fill = document.createElement('div');
+  fill.className = 'mixer-fill';
+  track.appendChild(fill);
+  cell.append(lbl, track);
+  mixerRow.appendChild(cell);
+  meterFills[spec.id] = fill;
+});
+channelsGrid.parentNode.insertBefore(mixerRow, channelsGrid.nextSibling);
+
+const meterLevels = {};
+let mixerVisible = false;
+(function meterLoop() {
+  requestAnimationFrame(meterLoop);
+  if (!mixerVisible) return;
+  const now = performance.now();
+  channelSpecs.forEach(spec => {
+    const id = spec.id;
+    let target = 0;
+    if (id === 'AC') {
+      // Accent bus: pulse from accentLevel with exponential decay
+      target = Math.min(1, engine.params.accentLevel * Math.exp(-(now - engine._accentAt) / 220) * 1.2);
+    } else {
+      const an = engine._analysers[id];
+      if (an) {
+        if (!an._tdBuf) an._tdBuf = new Uint8Array(an.fftSize);
+        an.getByteTimeDomainData(an._tdBuf);
+        let sum = 0;
+        for (let i = 0; i < an._tdBuf.length; i++) { const v = (an._tdBuf[i] - 128) / 128; sum += v * v; }
+        target = Math.min(1, Math.sqrt(sum / an._tdBuf.length) * 3.4);
+      }
+    }
+    let cur = meterLevels[id] || 0;
+    cur += (target - cur) * (target > cur ? 0.55 : 0.12);
+    meterLevels[id] = cur;
+    const fill = meterFills[id];
+    fill.style.width = (cur * 100).toFixed(1) + '%';
+    fill.style.background = cur >= 0.82 ? '#ff2a1a' : cur >= 0.5 ? '#e8d530' : '#46c463';
+  });
+})();
+
+document.getElementById('btnMixer').addEventListener('click', () => {
+  mixerVisible = !mixerVisible;
+  mixerRow.classList.toggle('visible', mixerVisible);
+  document.getElementById('btnMixer').classList.toggle('active', mixerVisible);
+});
+
+/* --- Recorder (REC toggle): captures TB-808 master output to WAV --- */
+const rec = { on: false, proc: null, chunks: [], t0: 0, timer: null };
+let recGen = 0; // generation counter: guards against duplicate startRec attempts
+const btnRec = document.getElementById('btnRec');
+
+function recStamp() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+function encodeWav(chunks, sampleRate) {
+  let total = 0;
+  chunks.forEach(c => { total += c.l.length; });
+  const samples = new Float32Array(total * 2);
+  let o = 0;
+  chunks.forEach(c => {
+    for (let i = 0; i < c.l.length; i++) { samples[o++] = c.l[i]; samples[o++] = c.r[i]; }
+  });
+  const buf = new ArrayBuffer(44 + samples.length * 2);
+  const v = new DataView(buf);
+  const tag = (off, s) => { for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); };
+  tag(0, 'RIFF'); v.setUint32(4, 36 + samples.length * 2, true); tag(8, 'WAVE');
+  tag(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 2, true);
+  v.setUint32(24, sampleRate, true); v.setUint32(28, sampleRate * 4, true);
+  v.setUint16(32, 4, true); v.setUint16(34, 16, true);
+  tag(36, 'data'); v.setUint32(40, samples.length * 2, true);
+  let p = 44;
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    v.setInt16(p, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    p += 2;
+  }
+  return new Blob([buf], { type: 'audio/wav' });
+}
+
+async function saveRecWav(chunks) {
+  if (!chunks.length) return;
+  const blob = encodeWav(chunks, engine.ctx.sampleRate);
+  const name = `tb808-rec-${recStamp()}.wav`;
+  if (window.showSaveFilePicker) {
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: name,
+        types: [{ description: 'WAV audio', accept: { 'audio/wav': ['.wav'] } }]
+      });
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      return;
+    } catch (e) {
+      if (e && e.name === 'AbortError') return; // user cancelled the dialog
+    }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+function startRec() {
+  if (rec.on) return;
+  const gen = ++recGen;
+  engine.resume().then(() => {
+    if (gen !== recGen) return; // stale attempt (duplicate click while ctx suspended)
+    const ctx = engine.ctx;
+    const proc = ctx.createScriptProcessor(2048, 2, 2);
+    try { proc.channelCount = 2; proc.channelCountMode = 'explicit'; } catch (e) {}
+    proc.onaudioprocess = (e) => {
+      if (!rec.on) return;
+      const L = e.inputBuffer.getChannelData(0);
+      const R = e.inputBuffer.numberOfChannels > 1 ? e.inputBuffer.getChannelData(1) : L;
+      rec.chunks.push({ l: new Float32Array(L), r: new Float32Array(R) });
+    };
+    engine.compressor.disconnect();
+    engine.compressor.connect(proc);
+    proc.connect(ctx.destination);
+    rec.proc = proc;
+    rec.chunks = [];
+    rec.on = true;
+    rec.t0 = performance.now();
+    clearInterval(rec.timer);
+    btnRec.classList.add('rec-active');
+    btnRec.textContent = '\u25cf REC 0:00';
+    rec.timer = setInterval(() => {
+      const s = Math.floor((performance.now() - rec.t0) / 1000);
+      btnRec.textContent = `\u25cf REC ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    }, 500);
+  });
+}
+
+function stopRec() {
+  rec.on = false;
+  recGen++; // invalidate any pending startRec resume() attempt
+  clearInterval(rec.timer);
+  rec.timer = null;
+  btnRec.classList.remove('rec-active');
+  btnRec.textContent = 'REC';
+  const proc = rec.proc;
+  rec.proc = null;
+  if (proc) {
+    proc.onaudioprocess = null;
+    try { proc.disconnect(); } catch (e) {}
+  }
+  try { engine.compressor.disconnect(); } catch (e) {}
+  engine.compressor.connect(engine.ctx.destination);
+  const chunks = rec.chunks;
+  rec.chunks = [];
+  saveRecWav(chunks);
+}
+
+btnRec.addEventListener('click', () => { if (rec.on) stopRec(); else startRec(); });
 
 /* --- Draw Pre-Scale Musical Notation SVG (Exact 4 Rows) --- */
 function drawPreScaleNotation() {
