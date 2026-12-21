@@ -236,10 +236,13 @@ struct AudioState {
 }
 
 // --- MIDI input (hardware controllers) ---
-// The midir connection lives here for the process lifetime; the set_midi_input
-// command connects/disconnects it. The winmm backend delivers one complete
-// message per callback invocation.
-static MIDI_IN_CONN: Mutex<Option<MidiInputConnection<()>>> = Mutex::new(None);
+// Up to three midir connections live here for the process lifetime; the
+// set_midi_input command connects/disconnects them. The winmm backend
+// delivers one complete message per callback invocation. Each connection
+// owns its own midiInOpen handle, so three devices can feed the engine
+// simultaneously (all notes share one polyphony pool in ft2_midi.c).
+const MIDI_MAX_CONNECTIONS: usize = 3;
+static MIDI_IN_CONNS: Mutex<Vec<MidiInputConnection<()>>> = Mutex::new(Vec::new());
 
 fn handle_midi_bytes(_timestamp: u64, bytes: &[u8], _data: &mut ()) {
     let mut i = 0usize;
@@ -291,12 +294,12 @@ fn handle_midi_bytes(_timestamp: u64, bytes: &[u8], _data: &mut ()) {
 }
 
 #[tauri::command]
-fn set_midi_input(enabled: bool, device: Option<String>) -> Result<(), String> {
-    let mut guard = MIDI_IN_CONN.lock().map_err(|e| e.to_string())?;
-    *guard = None; // dropping the old connection closes the port
+fn set_midi_input(enabled: bool, devices: Option<Vec<String>>) -> Result<Vec<String>, String> {
+    let mut guard = MIDI_IN_CONNS.lock().map_err(|e| e.to_string())?;
+    guard.clear(); // dropping connections closes their ports
     unsafe { ft2_midi_set_enabled(enabled); }
     if !enabled {
-        return Ok(());
+        return Ok(Vec::new());
     }
 
     let midi_in = MidiInput::new("FT2 Clone").map_err(|e| format!("Failed to init MIDI input: {e}"))?;
@@ -304,27 +307,91 @@ fn set_midi_input(enabled: bool, device: Option<String>) -> Result<(), String> {
     if ports.is_empty() {
         return Err("No MIDI input ports found".to_string());
     }
+    let port_names: Vec<String> = ports
+        .iter()
+        .map(|p| midi_in.port_name(p).unwrap_or_else(|_| "MIDI".to_string()))
+        .collect();
 
-    // Pick the configured device by name, else fall back to the first port
-    let mut idx = 0usize;
-    if let Some(name) = device.as_deref() {
-        if !name.is_empty() && name != "Default" {
-            for (n, p) in ports.iter().enumerate() {
-                if midi_in.port_name(p).map(|pn| pn == name).unwrap_or(false) {
-                    idx = n;
-                    break;
+    // What the UI asked for: deduped, capped at MIDI_MAX_CONNECTIONS.
+    // "Default"/empty entries are skipped; an empty list means "first port".
+    let mut wanted: Vec<String> = Vec::new();
+    if let Some(devs) = devices.as_ref() {
+        for name in devs {
+            if name.is_empty() || name == "Default" {
+                continue;
+            }
+            if wanted.len() < MIDI_MAX_CONNECTIONS && !wanted.iter().any(|w| w == name) {
+                wanted.push(name.clone());
+            }
+        }
+    }
+
+    let mut connected_names: Vec<String> = Vec::new();
+    let mut first_error: Option<String> = None;
+    for name in wanted.iter() {
+        // Find the port whose current name matches
+        let mut found = None;
+        for (n, p) in ports.iter().enumerate() {
+            if port_names.get(n).map(|pn| pn == name).unwrap_or(false) {
+                found = Some(p);
+                break;
+            }
+        }
+        match found {
+            Some(port) => {
+                // connect() consumes the MidiInput; on winmm it is a cheap
+                // value (no system handle until connect), so recreate it per
+                // device to get an independent midiInOpen handle.
+                let res: Result<MidiInputConnection<()>, String> = MidiInput::new("FT2 Clone")
+                    .map_err(|e| e.to_string())
+                    .and_then(|mi| mi.connect(port, name, handle_midi_bytes, ()).map_err(|e| e.to_string()));
+                match res {
+                    Ok(conn) => {
+                        eprintln!("[MIDI] connected to '{name}'");
+                        connected_names.push(name.clone());
+                        guard.push(conn);
+                    }
+                    Err(e) => {
+                        let msg = format!("Failed to connect MIDI input '{name}': {e}");
+                        eprintln!("[MIDI] {msg}");
+                        if first_error.is_none() {
+                            first_error = Some(msg);
+                        }
+                    }
+                }
+            }
+            None => {
+                let msg = format!("MIDI input '{name}' not found");
+                eprintln!("[MIDI] {msg}");
+                if first_error.is_none() {
+                    first_error = Some(msg);
                 }
             }
         }
     }
-    let port = &ports[idx];
-    let port_name = midi_in.port_name(port).unwrap_or_else(|_| "MIDI".to_string());
-    let conn = midi_in
-        .connect(port, &port_name, handle_midi_bytes, ())
-        .map_err(|e| format!("Failed to connect MIDI input '{port_name}': {e}"))?;
-    *guard = Some(conn);
-    eprintln!("[MIDI] connected to '{port_name}'");
-    Ok(())
+
+    // Nothing selected (or nothing matched): fall back to the first port,
+    // which is the historical "Default" behaviour.
+    if connected_names.is_empty() {
+        let port_name = port_names[0].clone();
+        let res: Result<MidiInputConnection<()>, String> = MidiInput::new("FT2 Clone")
+            .map_err(|e| e.to_string())
+            .and_then(|mi| mi.connect(&ports[0], &port_name, handle_midi_bytes, ()).map_err(|e| e.to_string()));
+        match res {
+            Ok(conn) => {
+                eprintln!("[MIDI] connected to '{port_name}' (default)");
+                connected_names.push(port_name);
+                guard.push(conn);
+            }
+            Err(e) => {
+                let msg = format!("Failed to connect MIDI input '{port_name}': {e}");
+                eprintln!("[MIDI] {msg}");
+                return Err(first_error.unwrap_or(msg));
+            }
+        }
+    }
+
+    Ok(connected_names)
 }
 
 #[tauri::command]

@@ -149,9 +149,9 @@ function App() {
 
   // --- MIDI input wiring: push settings to the Rust backend / C engine ---
   useEffect(() => {
-    invoke('set_midi_input', { enabled: config.midiEnabled, device: config.midiDevice })
+    invoke('set_midi_input', { enabled: config.midiEnabled, devices: config.midiDevices })
       .catch((err) => console.error('MIDI input setup failed:', err));
-  }, [config.midiEnabled, config.midiDevice]);
+  }, [config.midiEnabled, config.midiDevices]);
 
   useEffect(() => {
     invoke('set_midi_record_velocity', { on: config.recordVelocity }).catch(() => {});

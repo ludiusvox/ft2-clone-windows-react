@@ -17,7 +17,7 @@ export interface AppConfig {
   showZeroes: boolean;
   channelNumbering: boolean;
   autoSave: boolean;
-  midiDevice: string;
+  midiDevices: string[];
   midiEnabled: boolean;
   recordVelocity: boolean;
   midiPolyphony: number;
@@ -40,7 +40,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   showZeroes: true,
   channelNumbering: true,
   autoSave: true,
-  midiDevice: 'Default',
+  midiDevices: [],
   midiEnabled: true,
   recordVelocity: true,
   midiPolyphony: 8,
@@ -57,11 +57,23 @@ export function loadConfigFromStorage(): AppConfig {
     const saved = localStorage.getItem('ft2_config');
     if (saved) {
       const parsed = JSON.parse(saved);
-      return {
+      const merged: AppConfig = {
         ...DEFAULT_CONFIG,
         ...parsed,
         maxChannels: [4, 6, 8, 12, 16, 24, 32].includes(parsed.maxChannels) ? parsed.maxChannels : 32,
       };
+      // Migrate the old single-device setting (midiDevice: string) into the
+      // new multi-device list (up to 3 devices selected for polyphony).
+      if (!Array.isArray(merged.midiDevices)) merged.midiDevices = [];
+      if (
+        merged.midiDevices.length === 0 &&
+        typeof parsed.midiDevice === 'string' &&
+        parsed.midiDevice !== '' &&
+        parsed.midiDevice !== 'Default'
+      ) {
+        merged.midiDevices = [parsed.midiDevice];
+      }
+      return merged;
     }
   } catch (e) {
     // fallback

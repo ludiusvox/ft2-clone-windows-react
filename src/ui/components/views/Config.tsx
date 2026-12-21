@@ -34,10 +34,29 @@ export function Config() {
     invoke<string[]>('get_audio_devices')
       .then(devs => setAudioDevices(devs))
       .catch(() => setAudioDevices(['Default System Audio']));
+  }, []);
 
-    invoke<string[]>('get_midi_input_devices')
-      .then(devs => setMidiDevices(devs))
-      .catch(() => setMidiDevices([]));
+  // Poll the MIDI input device list while Config is open: a device powered on
+  // after app start (hot-plug) shows up here within a couple of seconds, and
+  // its name appears next to the polyphony control once selected.
+  useEffect(() => {
+    let alive = true;
+    const poll = () => {
+      invoke<string[]>('get_midi_input_devices')
+        .then(devs => {
+          if (!alive) return;
+          setMidiDevices(prev =>
+            prev.length === devs.length && prev.every((d, i) => d === devs[i]) ? prev : devs
+          );
+        })
+        .catch(() => {});
+    };
+    poll();
+    const id = setInterval(poll, 2000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
   }, []);
 
   const showStatus = (msg: string) => {
@@ -73,6 +92,19 @@ export function Config() {
       showStatus('Config saved successfully.');
     } else {
       showStatus('Failed to save config.');
+    }
+  };
+
+  // Up to three MIDI devices can be selected for the polyphony pool; clicking
+  // a selected device removes it again.
+  const toggleMidiDevice = (dev: string) => {
+    const cur = Array.isArray(config.midiDevices) ? config.midiDevices : [];
+    if (cur.includes(dev)) {
+      setAppConfig({ midiDevices: cur.filter(d => d !== dev) });
+    } else if (cur.length >= 3) {
+      showStatus('Maximum of 3 MIDI devices — deselect one first.');
+    } else {
+      setAppConfig({ midiDevices: [...cur, dev] });
     }
   };
 
@@ -354,23 +386,28 @@ export function Config() {
   const renderMidi = () => (
     <div className="flex-1 flex p-2 gap-2 h-full text-xs overflow-y-auto">
       <div className="flex-1 modern-panel p-3 flex flex-col gap-2">
-        <h3 className="font-bold mb-1">MIDI Input Devices:</h3>
+        <h3 className="font-bold mb-1">
+          MIDI Input Devices: <span className="text-textDim font-normal">(select up to 3 for polyphony)</span>
+        </h3>
         <div className="flex-1 bg-black border border-border flex flex-col overflow-y-auto p-1 font-mono min-h-[100px]">
-          <div
-            className={`px-1 py-0.5 cursor-pointer rounded ${config.midiDevice === 'Default' ? 'bg-accent/40 text-text font-bold' : 'text-textDim hover:text-white'}`}
-            onClick={() => setAppConfig({ midiDevice: 'Default' })}
-          >
-            (Default MIDI Device)
-          </div>
-          {midiDevices.map((dev, i) => (
-            <div
-              key={i}
-              className={`px-1 py-0.5 cursor-pointer rounded truncate ${config.midiDevice === dev ? 'bg-accent/40 text-text font-bold' : 'text-textDim hover:text-white'}`}
-              onClick={() => setAppConfig({ midiDevice: dev })}
-            >
-              {dev}
-            </div>
-          ))}
+          {midiDevices.length === 0 && (
+            <div className="px-1 py-0.5 text-textDim">(no MIDI input devices detected)</div>
+          )}
+          {midiDevices.map(dev => {
+            const selected = (config.midiDevices || []).includes(dev);
+            const slot = (config.midiDevices || []).indexOf(dev);
+            return (
+              <div
+                key={dev}
+                className={`px-1 py-0.5 cursor-pointer rounded truncate flex items-center gap-1.5 ${selected ? 'bg-accent/40 text-text font-bold' : 'text-textDim hover:text-white'}`}
+                onClick={() => toggleMidiDevice(dev)}
+                title={selected ? 'Click to remove from polyphony' : 'Click to add to polyphony'}
+              >
+                <span className="w-3 text-center shrink-0">{selected ? slot + 1 : ''}</span>
+                <span className="truncate">{dev}</span>
+              </div>
+            );
+          })}
         </div>
         <div className="flex items-center gap-2 mt-2">
           <span className="text-textDim">MIDI polyphony voices:</span>
@@ -383,7 +420,25 @@ export function Config() {
             className="modern-btn !px-2 !py-0.5 text-[11px]"
             onClick={() => setAppConfig({ midiPolyphony: Math.min(32, config.midiPolyphony + 1) })}
           >+</button>
-          <span className="text-textDim">additional channels for MIDI voices (song channel count grows to fit)</span>
+          <span className="text-textDim">additional engine channels shared by all selected devices (song channel count grows to fit)</span>
+        </div>
+        <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+          <span className="text-textDim shrink-0">Polyphony devices:</span>
+          {(config.midiDevices || []).length === 0 && (
+            <span className="text-textDim italic">(none selected — first available device is used)</span>
+          )}
+          {(config.midiDevices || []).map(dev => {
+            const live = midiDevices.includes(dev);
+            return (
+              <span
+                key={dev}
+                className={`px-1.5 py-0.5 rounded border text-[10px] font-mono ${live ? 'border-accent text-accent' : 'border-border text-textDim line-through'}`}
+                title={live ? 'Device detected' : 'Device not detected — power it on and its name appears here'}
+              >
+                {dev}
+              </span>
+            );
+          })}
         </div>
         <div className="flex flex-col gap-1 mt-2">
           <label className="flex items-center gap-2 cursor-pointer hover:text-white">
