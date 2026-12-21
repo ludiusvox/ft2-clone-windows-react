@@ -1,16 +1,19 @@
 // ft2_midi.c — Hardware MIDI controller input layer.
 //
 // Design: MIDI controllers are the only note-input device (no PC keyboard
-// note playing). Incoming notes are mapped onto an engine channel pool that
-// starts ABOVE the module's own channels ("additional channels"); song.numChannels
-// is raised so the replayer/mixer actually covers the pool.
+// note playing). Every connected device has its own polyphony reserve (set
+// via ft2_midi_set_polyphony_table from the Rust backend): a contiguous pool
+// of engine channels starting ABOVE the module's own channels; each device
+// draws voices only from its own pool. song.numChannels is raised so the
+// replayer/mixer actually covers the pools.
 //
 // Note mapping: MIDI note 60 (middle C) -> FT2 note byte 49 (C-4);
 // FT2 note bytes outside 1..96 are clamped. Velocity -> FT2 volume 0..64.
 //
-// Sustain pedal (CC64): while down, note-offs only mark channels as held
-// (voices keep ringing); on pedal-up every held channel gets keyOff(), which
-// runs the FT2 note-off path (decay envelope from the sustain point).
+// Sustain pedal (CC64), per device: while down, note-offs only mark channels
+// as held (voices keep ringing); on pedal-up every held channel of THAT
+// device gets keyOff(), which runs the FT2 note-off path (decay envelope
+// from the sustain point).
 //
 // All entry points take the engine lock (recursive) internally, so they are
 // safe to call from the midir/winmm callback thread.
@@ -31,24 +34,36 @@ static bool midi_enabled = false;
 static bool midi_recording = false;
 static bool midi_record_velocity = true;
 static uint8_t midi_instrument = 1;   // FT2 instrument number (1..128)
-static int midi_polyphony = 8;
-static int midi_pool_base = 0;        // first engine channel of the MIDI pool
-static bool midi_sustain_down = false;
 
-static int8_t midi_note_to_ch[128];        // MIDI note -> engine channel (-1 = free)
+// Per-device voice reserve. Device index = position in the connection list
+// maintained by the Rust backend (0..FT2_MIDI_MAX_DEVICES-1), so every
+// connected controller gets its own contiguous pool of engine channels.
+typedef struct {
+    int polyphony;            // voices reserved for this device
+    int base;                 // first engine channel of this device's pool
+    int rr;                   // round-robin allocation cursor
+    bool sustain_down;         // this device's CC64 pedal state
+    int8_t note_to_ch[128];   // MIDI note -> engine channel (-1 = free)
+} midi_device_t;
+
+static midi_device_t midi_devices[FT2_MIDI_MAX_DEVICES];
+static int midi_device_count = 0;          // number of configured devices
+
 static int8_t midi_ch_note[MAX_CHANNELS];  // engine channel -> MIDI note (-1 = free)
 static bool midi_ch_held[MAX_CHANNELS];    // channel holds a pedal-released note
-static int midi_rr = 0;                    // round-robin allocation cursor
 
 static void midi_reset_mapping(void)
 {
-    for (int i = 0; i < 128; i++) midi_note_to_ch[i] = -1;
+    for (int d = 0; d < FT2_MIDI_MAX_DEVICES; d++) {
+        midi_device_t* dev = &midi_devices[d];
+        for (int i = 0; i < 128; i++) dev->note_to_ch[i] = -1;
+        dev->rr = 0;
+        dev->sustain_down = false;
+    }
     for (int i = 0; i < MAX_CHANNELS; i++) {
         midi_ch_note[i] = -1;
         midi_ch_held[i] = false;
     }
-    midi_sustain_down = false;
-    midi_rr = 0;
 }
 
 void ft2_midi_init(void)
@@ -57,53 +72,89 @@ void ft2_midi_init(void)
     midi_recording = false;
     midi_record_velocity = true;
     midi_instrument = 1;
-    midi_polyphony = 8;
-    midi_pool_base = 0;
+    midi_device_count = 0;
+    for (int d = 0; d < FT2_MIDI_MAX_DEVICES; d++) {
+        midi_devices[d].polyphony = FT2_MIDI_DEFAULT_POLY;
+        midi_devices[d].base = 0;
+    }
     midi_reset_mapping();
 }
 
-// Compute the MIDI voice channel pool and make sure the replayer/mixer cover
-// it (every mixing loop stops at song.numChannels). The pool starts above the
-// module's own channels; if the module already uses all 32, the pool overlaps
-// the top channels. song.numChannels is kept EVEN (FT2 convention, see
-// updateChanNums' ASSERT).
+// Compute the per-device voice channel pools and make sure the replayer/mixer
+// cover them (every mixing loop stops at song.numChannels). Each device's pool
+// is a contiguous range laid out above the module's own channels; if the module
+// already uses all 32, the pools overlap the module's channels. song.numChannels
+// is kept EVEN (FT2 convention, see updateChanNums' ASSERT).
 static void midi_compute_pool(void)
 {
-    int v = midi_polyphony;
-    if (v < 1) v = 1;
-    if (v > MAX_CHANNELS) v = MAX_CHANNELS;
-    midi_polyphony = v;
+    int n = midi_device_count;
+    if (n < 0) n = 0;
+    if (n > FT2_MIDI_MAX_DEVICES) n = FT2_MIDI_MAX_DEVICES;
+    midi_device_count = n;
+
+    // Clamp each device's reserve into 1..MAX_CHANNELS
+    int total = 0;
+    for (int i = 0; i < n; i++) {
+        int v = midi_devices[i].polyphony;
+        if (v < 1) v = 1;
+        if (v > MAX_CHANNELS) v = MAX_CHANNELS;
+        midi_devices[i].polyphony = v;
+        total += v;
+    }
+    // The engine only has MAX_CHANNELS channels: if the combined reserves do
+    // not fit, shave the largest reserve until they do (floor of 1 per device).
+    while (total > MAX_CHANNELS) {
+        int bi = -1;
+        for (int i = 0; i < n; i++) {
+            if (midi_devices[i].polyphony > 1 &&
+                (bi < 0 || midi_devices[i].polyphony > midi_devices[bi].polyphony))
+                bi = i;
+        }
+        if (bi < 0) break; // every reserve already at 1; cannot happen (n <= 3)
+        midi_devices[bi].polyphony--;
+        total--;
+    }
 
     int nc = song.numChannels;
     if (nc < 1) nc = 1;
 
-    int base = nc;
-    if (base + v > MAX_CHANNELS) base = MAX_CHANNELS - v;
-    if (base < 0) base = 0;
-    midi_pool_base = base;
+    int off = nc;
+    if (off + total > MAX_CHANNELS) off = MAX_CHANNELS - total;
+    if (off < 0) off = 0;
 
-    int want = base + v;
-    if ((want & 1) != 0) want++;
-    if (want > MAX_CHANNELS) want = MAX_CHANNELS;
-    if (want < 2) want = 2;
-    if (want > song.numChannels) song.numChannels = (int16_t)want;
+    for (int i = 0; i < n; i++) {
+        midi_devices[i].base = off;
+        off += midi_devices[i].polyphony;
+    }
+
+    if (n > 0) {
+        int want = off; // end of the last device's pool
+        if ((want & 1) != 0) want++;
+        if (want > MAX_CHANNELS) want = MAX_CHANNELS;
+        if (want < 2) want = 2;
+        if (want > song.numChannels) song.numChannels = (int16_t)want;
+    }
 }
 
-// Allocate an engine channel for a MIDI note (round-robin, steal on full).
-static int midi_alloc_channel(int note)
+// Allocate an engine channel for a MIDI note from device `dev`'s reserve
+// (round-robin, steal on full). FT2 channels are monophonic, so a retrigger
+// of an already-active note replaces the voice on its channel anyway.
+static int midi_alloc_channel(int dev, int note)
 {
-    // Retrigger of an already-active note: reuse its channel. FT2 channels are
-    // monophonic, so a retrigger replaces the voice anyway.
-    if (midi_note_to_ch[note] >= 0) return (int)midi_note_to_ch[note];
+    midi_device_t* d = &midi_devices[dev];
 
-    int v = midi_polyphony;
+    // Retrigger of an already-active note: reuse its channel.
+    if (d->note_to_ch[note] >= 0) return (int)d->note_to_ch[note];
+
+    int v = d->polyphony;
+    int base = d->base;
     // First free pool slot, scanning from the round-robin cursor
     for (int i = 0; i < v; i++) {
-        int idx = (midi_rr + i) % v;
-        int ch = midi_pool_base + idx;
+        int idx = (d->rr + i) % v;
+        int ch = base + idx;
         if (ch >= 0 && ch < MAX_CHANNELS && midi_ch_note[ch] < 0) {
-            midi_rr = (idx + 1) % v;
-            midi_note_to_ch[note] = (int8_t)ch;
+            d->rr = (idx + 1) % v;
+            d->note_to_ch[note] = (int8_t)ch;
             midi_ch_note[ch] = (int8_t)note;
             midi_ch_held[ch] = false;
             return ch;
@@ -111,37 +162,51 @@ static int midi_alloc_channel(int note)
     }
     // Pool full: steal the cursor channel (the stolen voice is replaced by the
     // new note on the same channel regardless)
-    int ch = midi_pool_base + (midi_rr % v);
+    int ch = base + (d->rr % v);
     int8_t old = midi_ch_note[ch];
-    if (old >= 0) midi_note_to_ch[old] = -1;
-    midi_rr = (midi_rr + 1) % v;
-    midi_note_to_ch[note] = (int8_t)ch;
+    if (old >= 0) d->note_to_ch[old] = -1;
+    d->rr = (d->rr + 1) % v;
+    d->note_to_ch[note] = (int8_t)ch;
     midi_ch_note[ch] = (int8_t)note;
     midi_ch_held[ch] = false;
     return ch;
 }
 
-static void midi_free_channel(int ch, int note)
+static void midi_free_channel(int dev, int ch, int note)
 {
     if (ch < 0 || ch >= MAX_CHANNELS) return;
     midi_ch_note[ch] = -1;
     midi_ch_held[ch] = false;
-    if (note >= 0 && note < 128 && midi_note_to_ch[note] == (int8_t)ch)
-        midi_note_to_ch[note] = -1;
+    if (note >= 0 && note < 128 && midi_devices[dev].note_to_ch[note] == (int8_t)ch)
+        midi_devices[dev].note_to_ch[note] = -1;
 }
 
-void ft2_midi_all_off(void)
+// Panic: key-off every voice of device `dev`; dev < 0 panics all devices.
+void ft2_midi_all_off(int dev)
 {
     ft2_api_lock_engine();
-    for (int ch = 0; ch < MAX_CHANNELS; ch++) {
+    bool single = (dev >= 0 && dev < midi_device_count);
+    int lo = 0, hi = MAX_CHANNELS;
+    if (single) {
+        lo = midi_devices[dev].base;
+        hi = lo + midi_devices[dev].polyphony;
+    }
+    for (int ch = lo; ch < hi && ch < MAX_CHANNELS; ch++) {
         if (midi_ch_note[ch] >= 0) {
             keyOff(&channel[ch]);  // decay envelope, not a hard voice kill
             midi_ch_note[ch] = -1;
         }
         midi_ch_held[ch] = false;
     }
-    for (int i = 0; i < 128; i++) midi_note_to_ch[i] = -1;
-    midi_sustain_down = false;
+    if (single) {
+        for (int i = 0; i < 128; i++) midi_devices[dev].note_to_ch[i] = -1;
+        midi_devices[dev].sustain_down = false;
+    } else {
+        for (int d = 0; d < midi_device_count; d++) {
+            for (int i = 0; i < 128; i++) midi_devices[d].note_to_ch[i] = -1;
+            midi_devices[d].sustain_down = false;
+        }
+    }
     ft2_api_unlock_engine();
 }
 
@@ -149,12 +214,13 @@ void ft2_midi_all_off(void)
 // Public API
 // ---------------------------------------------------------------------------
 
-void ft2_midi_note_on(uint8_t midi_ch, uint8_t note, uint8_t vel)
+void ft2_midi_note_on(uint8_t midi_ch, uint8_t note, uint8_t vel, int dev)
 {
-    (void)midi_ch; // v1: all MIDI channels share one engine pool
+    (void)midi_ch; // devices are separated by pool, not by the MIDI channel byte
     if (!midi_enabled) return;
     if (note > 127) note = 127;
-    if (vel == 0) { ft2_midi_note_off(midi_ch, note); return; }
+    if (vel == 0) { ft2_midi_note_off(midi_ch, note, dev); return; }
+    if (dev < 0 || dev >= midi_device_count) return; // unknown device: drop
 
     ft2_api_lock_engine();
 
@@ -168,7 +234,7 @@ void ft2_midi_note_on(uint8_t midi_ch, uint8_t note, uint8_t vel)
     int vol = ((int)vel + 1) >> 1;
     if (vol > 64) vol = 64;
 
-    int ch = midi_alloc_channel((int)note);
+    int ch = midi_alloc_channel(dev, (int)note);
 
     // Live monitoring on the currently selected instrument
     if (midi_instrument >= 1 && midi_instrument <= MAX_INST) {
@@ -186,42 +252,48 @@ void ft2_midi_note_on(uint8_t midi_ch, uint8_t note, uint8_t vel)
     ft2_api_unlock_engine();
 }
 
-void ft2_midi_note_off(uint8_t midi_ch, uint8_t note)
+void ft2_midi_note_off(uint8_t midi_ch, uint8_t note, int dev)
 {
     (void)midi_ch;
     if (!midi_enabled) return;
     if (note > 127) return;
+    if (dev < 0 || dev >= midi_device_count) return; // unknown device: drop
 
     ft2_api_lock_engine();
-    int ch = (int)midi_note_to_ch[note];
+    int ch = (int)midi_devices[dev].note_to_ch[note];
     if (ch < 0) { ft2_api_unlock_engine(); return; }
 
-    if (midi_sustain_down) {
+    if (midi_devices[dev].sustain_down) {
         // Pedal down: keep the voice ringing until the pedal is released
         midi_ch_held[ch] = true;
     } else {
         // FT2 note-off path: start the decay envelope from the sustain point
         keyOff(&channel[ch]);
-        midi_free_channel(ch, (int)note);
+        midi_free_channel(dev, ch, (int)note);
     }
     ft2_api_unlock_engine();
 }
 
-void ft2_midi_sustain(bool down)
+void ft2_midi_sustain(bool down, int dev)
 {
     if (!midi_enabled) return;
+    if (dev < 0 || dev >= midi_device_count) return; // unknown device: drop
 
     ft2_api_lock_engine();
     if (down) {
-        midi_sustain_down = true;
-    } else if (midi_sustain_down) {
-        midi_sustain_down = false;
-        // Pedal released: every pedal-held note gets key-off (decay envelope)
-        for (int ch = 0; ch < MAX_CHANNELS; ch++) {
-            if (midi_ch_held[ch]) {
+        midi_devices[dev].sustain_down = true;
+    } else if (midi_devices[dev].sustain_down) {
+        midi_devices[dev].sustain_down = false;
+        // Pedal released: every pedal-held note of THIS device gets key-off
+        // (decay envelope). Other devices' pedals are unaffected.
+        int base = midi_devices[dev].base;
+        int v = midi_devices[dev].polyphony;
+        for (int i = 0; i < v; i++) {
+            int ch = base + i;
+            if (ch < MAX_CHANNELS && midi_ch_held[ch]) {
                 int note = (int)midi_ch_note[ch];
                 keyOff(&channel[ch]);
-                midi_free_channel(ch, note);
+                midi_free_channel(dev, ch, note);
             }
         }
     }
@@ -235,7 +307,7 @@ void ft2_midi_set_enabled(bool enabled)
     was = midi_enabled;
     midi_enabled = enabled;
     ft2_api_unlock_engine();
-    if (was && !enabled) ft2_midi_all_off();
+    if (was && !enabled) ft2_midi_all_off(-1);
 }
 
 void ft2_midi_set_instrument(uint8_t inst)
@@ -267,21 +339,30 @@ bool ft2_midi_is_recording(void)
     return r;
 }
 
-void ft2_midi_set_polyphony(int voices)
+// Set the per-device polyphony table: polyphonies[i] is the voice reserve for
+// device index i. Recomputes the channel pools; existing note mappings are
+// invalidated because pool bases may have moved. Pass count 0 to clear.
+void ft2_midi_set_polyphony_table(const int* polyphonies, int count)
 {
+    if (count < 0) count = 0;
+    if (count > FT2_MIDI_MAX_DEVICES) count = FT2_MIDI_MAX_DEVICES;
     ft2_api_lock_engine();
-    midi_polyphony = voices;
+    for (int i = 0; i < count; i++) {
+        midi_devices[i].polyphony = polyphonies ? polyphonies[i] : FT2_MIDI_DEFAULT_POLY;
+    }
+    midi_device_count = count;
     midi_compute_pool();
-    midi_reset_mapping(); // old mappings may point outside the new pool
+    midi_reset_mapping(); // old mappings may point outside the new pools
     ft2_api_unlock_engine();
 }
 
 int ft2_midi_get_polyphony(void)
 {
     ft2_api_lock_engine();
-    int v = midi_polyphony;
+    int total = 0;
+    for (int i = 0; i < midi_device_count; i++) total += midi_devices[i].polyphony;
     ft2_api_unlock_engine();
-    return v;
+    return total;
 }
 
 void ft2_midi_on_module_load(void)

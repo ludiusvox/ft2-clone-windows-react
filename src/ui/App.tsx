@@ -148,18 +148,19 @@ function App() {
   }, []);
 
   // --- MIDI input wiring: push settings to the Rust backend / C engine ---
+  // Each selected device carries its own polyphony reserve; the backend turns
+  // the selection into a per-device polyphony table for the engine.
   useEffect(() => {
-    invoke('set_midi_input', { enabled: config.midiEnabled, devices: config.midiDevices })
-      .catch((err) => console.error('MIDI input setup failed:', err));
+    invoke('set_midi_input', {
+      enabled: config.midiEnabled,
+      devices: config.midiDevices,
+      defaultPolyphony: config.midiPolyphony,
+    }).catch((err) => console.error('MIDI input setup failed:', err));
   }, [config.midiEnabled, config.midiDevices]);
 
   useEffect(() => {
     invoke('set_midi_record_velocity', { on: config.recordVelocity }).catch(() => {});
   }, [config.recordVelocity]);
-
-  useEffect(() => {
-    invoke('set_midi_polyphony', { voices: config.midiPolyphony }).catch(() => {});
-  }, [config.midiPolyphony]);
 
   useEffect(() => {
     invoke('set_midi_instrument', { inst: selectedInstr }).catch(() => {});

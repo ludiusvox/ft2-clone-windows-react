@@ -179,14 +179,14 @@ extern "C" {
 
     // MIDI input layer (ft2_midi.c)
     fn ft2_midi_set_enabled(enabled: bool);
-    fn ft2_midi_note_on(midi_ch: u8, note: u8, vel: u8);
-    fn ft2_midi_note_off(midi_ch: u8, note: u8);
-    fn ft2_midi_sustain(down: bool);
-    fn ft2_midi_all_off();
+    fn ft2_midi_note_on(midi_ch: u8, note: u8, vel: u8, dev: c_int);
+    fn ft2_midi_note_off(midi_ch: u8, note: u8, dev: c_int);
+    fn ft2_midi_sustain(down: bool, dev: c_int);
+    fn ft2_midi_all_off(dev: c_int);
     fn ft2_midi_set_instrument(inst: u8);
     fn ft2_midi_set_record_velocity(on: bool);
     fn ft2_midi_set_record(on: bool);
-    fn ft2_midi_set_polyphony(voices: c_int);
+    fn ft2_midi_set_polyphony_table(polyphonies: *const c_int, count: c_int);
 }
 
 #[repr(C)]
@@ -240,11 +240,22 @@ struct AudioState {
 // set_midi_input command connects/disconnects them. The winmm backend
 // delivers one complete message per callback invocation. Each connection
 // owns its own midiInOpen handle, so three devices can feed the engine
-// simultaneously (all notes share one polyphony pool in ft2_midi.c).
-const MIDI_MAX_CONNECTIONS: usize = 3;
-static MIDI_IN_CONNS: Mutex<Vec<MidiInputConnection<()>>> = Mutex::new(Vec::new());
+// simultaneously. Every device carries its own polyphony reserve: the
+// callback data is the device index into the engine's polyphony table
+// (ft2_midi_set_polyphony_table), so each controller draws voices from
+// its own channel range in ft2_midi.c.
+const MIDI_MAX_CONNECTIONS: usize = 3; // must match FT2_MIDI_MAX_DEVICES
+static MIDI_IN_CONNS: Mutex<Vec<MidiInputConnection<usize>>> = Mutex::new(Vec::new());
 
-fn handle_midi_bytes(_timestamp: u64, bytes: &[u8], _data: &mut ()) {
+/// One requested MIDI input device: port name + its polyphony reserve.
+#[derive(Deserialize, Clone)]
+struct MidiDeviceSpec {
+    name: String,
+    polyphony: i32,
+}
+
+fn handle_midi_bytes(_timestamp: u64, bytes: &[u8], data: &mut usize) {
+    let dev = *data as c_int;
     let mut i = 0usize;
     while i < bytes.len() {
         let status = bytes[i];
@@ -261,15 +272,15 @@ fn handle_midi_bytes(_timestamp: u64, bytes: &[u8], _data: &mut ()) {
                 let note = bytes[i + 1];
                 let vel = bytes[i + 2];
                 unsafe {
-                    if vel == 0 { ft2_midi_note_off(chan, note); }
-                    else { ft2_midi_note_on(chan, note, vel); }
+                    if vel == 0 { ft2_midi_note_off(chan, note, dev); }
+                    else { ft2_midi_note_on(chan, note, vel, dev); }
                 }
                 i += 3;
             }
             0x80 => {
                 // note off
                 if i + 1 >= bytes.len() { break; }
-                unsafe { ft2_midi_note_off(chan, bytes[i + 1]); }
+                unsafe { ft2_midi_note_off(chan, bytes[i + 1], dev); }
                 i += 3;
             }
             0xB0 => {
@@ -279,8 +290,8 @@ fn handle_midi_bytes(_timestamp: u64, bytes: &[u8], _data: &mut ()) {
                 let val = bytes[i + 2];
                 unsafe {
                     match cc {
-                        64 => ft2_midi_sustain(val >= 64),
-                        120..=127 => ft2_midi_all_off(), // all-sound-off / reset-all
+                        64 => ft2_midi_sustain(val >= 64, dev),
+                        120..=127 => ft2_midi_all_off(dev), // all-sound-off / reset-all
                         _ => {}
                     }
                 }
@@ -294,11 +305,18 @@ fn handle_midi_bytes(_timestamp: u64, bytes: &[u8], _data: &mut ()) {
 }
 
 #[tauri::command]
-fn set_midi_input(enabled: bool, devices: Option<Vec<String>>) -> Result<Vec<String>, String> {
+fn set_midi_input(
+    enabled: bool,
+    devices: Option<Vec<MidiDeviceSpec>>,
+    default_polyphony: i32,
+) -> Result<Vec<String>, String> {
     let mut guard = MIDI_IN_CONNS.lock().map_err(|e| e.to_string())?;
     guard.clear(); // dropping connections closes their ports
-    unsafe { ft2_midi_set_enabled(enabled); }
     if !enabled {
+        unsafe {
+            ft2_midi_set_enabled(false);
+            ft2_midi_set_polyphony_table(std::ptr::null(), 0);
+        }
         return Ok(Vec::new());
     }
 
@@ -314,21 +332,37 @@ fn set_midi_input(enabled: bool, devices: Option<Vec<String>>) -> Result<Vec<Str
 
     // What the UI asked for: deduped, capped at MIDI_MAX_CONNECTIONS.
     // "Default"/empty entries are skipped; an empty list means "first port".
-    let mut wanted: Vec<String> = Vec::new();
+    let mut wanted: Vec<MidiDeviceSpec> = Vec::new();
     if let Some(devs) = devices.as_ref() {
-        for name in devs {
+        for d in devs {
+            let name = d.name.trim();
             if name.is_empty() || name == "Default" {
                 continue;
             }
-            if wanted.len() < MIDI_MAX_CONNECTIONS && !wanted.iter().any(|w| w == name) {
-                wanted.push(name.clone());
+            if wanted.len() < MIDI_MAX_CONNECTIONS && !wanted.iter().any(|w| w.name == name) {
+                wanted.push(MidiDeviceSpec { name: name.to_string(), polyphony: d.polyphony });
             }
         }
     }
 
+    // Per-device polyphony table: entry i is the voice reserve for device
+    // index i. Set BEFORE connecting so callback device indices are always
+    // valid. With no devices selected, the fallback ("first port") device
+    // gets the configured default polyphony.
+    let mut polys: Vec<c_int> = wanted
+        .iter()
+        .map(|d| d.polyphony.clamp(1, 32) as c_int)
+        .collect();
+    if polys.is_empty() {
+        polys.push(default_polyphony.clamp(1, 32) as c_int);
+    }
+    unsafe { ft2_midi_set_polyphony_table(polys.as_ptr(), polys.len() as c_int); }
+    unsafe { ft2_midi_set_enabled(true); }
+
     let mut connected_names: Vec<String> = Vec::new();
     let mut first_error: Option<String> = None;
-    for name in wanted.iter() {
+    for (idx, d) in wanted.iter().enumerate() {
+        let name = &d.name;
         // Find the port whose current name matches
         let mut found = None;
         for (n, p) in ports.iter().enumerate() {
@@ -341,10 +375,11 @@ fn set_midi_input(enabled: bool, devices: Option<Vec<String>>) -> Result<Vec<Str
             Some(port) => {
                 // connect() consumes the MidiInput; on winmm it is a cheap
                 // value (no system handle until connect), so recreate it per
-                // device to get an independent midiInOpen handle.
-                let res: Result<MidiInputConnection<()>, String> = MidiInput::new("FT2 Clone")
+                // device to get an independent midiInOpen handle. The callback
+                // data (idx) tags every message with this device's pool index.
+                let res: Result<MidiInputConnection<usize>, String> = MidiInput::new("FT2 Clone")
                     .map_err(|e| e.to_string())
-                    .and_then(|mi| mi.connect(port, name, handle_midi_bytes, ()).map_err(|e| e.to_string()));
+                    .and_then(|mi| mi.connect(port, name, handle_midi_bytes, idx).map_err(|e| e.to_string()));
                 match res {
                     Ok(conn) => {
                         eprintln!("[MIDI] connected to '{name}'");
@@ -374,9 +409,9 @@ fn set_midi_input(enabled: bool, devices: Option<Vec<String>>) -> Result<Vec<Str
     // which is the historical "Default" behaviour.
     if connected_names.is_empty() {
         let port_name = port_names[0].clone();
-        let res: Result<MidiInputConnection<()>, String> = MidiInput::new("FT2 Clone")
+        let res: Result<MidiInputConnection<usize>, String> = MidiInput::new("FT2 Clone")
             .map_err(|e| e.to_string())
-            .and_then(|mi| mi.connect(&ports[0], &port_name, handle_midi_bytes, ()).map_err(|e| e.to_string()));
+            .and_then(|mi| mi.connect(&ports[0], &port_name, handle_midi_bytes, 0usize).map_err(|e| e.to_string()));
         match res {
             Ok(conn) => {
                 eprintln!("[MIDI] connected to '{port_name}' (default)");
@@ -407,11 +442,6 @@ fn set_midi_record_velocity(on: bool) {
 #[tauri::command]
 fn set_midi_record(on: bool) {
     unsafe { ft2_midi_set_record(on); }
-}
-
-#[tauri::command]
-fn set_midi_polyphony(voices: i32) {
-    unsafe { ft2_midi_set_polyphony(voices); }
 }
 
 // --- Tauri Commands ---
@@ -1146,7 +1176,6 @@ pub fn run() {
             set_midi_instrument,
             set_midi_record_velocity,
             set_midi_record,
-            set_midi_polyphony,
             list_directory,
             create_directory,
             delete_entry,
@@ -1260,11 +1289,12 @@ mod tests {
         set_song_length(1);
         unsafe {
             ft2_midi_set_enabled(true);
-            ft2_midi_set_polyphony(8);
+            let polys = [8i32];
+            ft2_midi_set_polyphony_table(polys.as_ptr(), 1);
             ft2_midi_set_record(true);
         }
         unsafe { ft2_api_play(); }
-        unsafe { ft2_midi_note_on(0, 60, 127); } // middle C -> FT2 note 49 (C-4)
+        unsafe { ft2_midi_note_on(0, 60, 127, 0); } // middle C -> FT2 note 49 (C-4)
 
         // The MIDI voice pool starts above the module's 8 channels
         let cell = get_pattern_cell(0, 0, 8);
@@ -1276,7 +1306,7 @@ mod tests {
         assert_eq!(state.num_channels, 16); // 8 module channels + 8 MIDI voices
 
         unsafe {
-            ft2_midi_note_off(0, 60);
+            ft2_midi_note_off(0, 60, 0);
             ft2_midi_set_record(false);
             ft2_midi_set_enabled(false);
             ft2_api_stop();

@@ -5,6 +5,20 @@ export type InterpolationType = 'none' | 'linear' | 'quadratic' | 'cubic' | 'sin
 export type LatencyType = 'low' | 'medium' | 'high';
 export type BitDepthType = '16' | '32';
 
+// One selected MIDI input device with its own polyphony reserve (the number
+// of engine channels it may occupy simultaneously).
+export interface MidiDeviceEntry {
+  name: string;
+  polyphony: number;
+}
+
+// Coerce an arbitrary stored value into a valid polyphony count (1..32).
+export function clampPolyphony(v: unknown): number {
+  const n = Math.round(Number(v));
+  if (!Number.isFinite(n) || n < 1) return 8;
+  return Math.min(32, n);
+}
+
 export interface AppConfig {
   maxChannels: MaxChannels;
   showVolumeColumn: boolean;
@@ -17,10 +31,10 @@ export interface AppConfig {
   showZeroes: boolean;
   channelNumbering: boolean;
   autoSave: boolean;
-  midiDevices: string[];
+  midiDevices: MidiDeviceEntry[];
   midiEnabled: boolean;
   recordVelocity: boolean;
-  midiPolyphony: number;
+  midiPolyphony: number; // default reserve for newly selected devices / fallback device
   preciseBpm: boolean;
   showNoteNames: boolean;
   autoAdvanceRow: boolean;
@@ -62,17 +76,37 @@ export function loadConfigFromStorage(): AppConfig {
         ...parsed,
         maxChannels: [4, 6, 8, 12, 16, 24, 32].includes(parsed.maxChannels) ? parsed.maxChannels : 32,
       };
-      // Migrate the old single-device setting (midiDevice: string) into the
-      // new multi-device list (up to 3 devices selected for polyphony).
-      if (!Array.isArray(merged.midiDevices)) merged.midiDevices = [];
-      if (
-        merged.midiDevices.length === 0 &&
+      // Migrate MIDI device settings into the per-device polyphony format:
+      //  - oldest:  midiDevice: string (single device)
+      //  - previous: midiDevices: string[] + one global midiPolyphony
+      //  - current: midiDevices: { name, polyphony }[] — every selected
+      //    device reserves its own engine channels
+      const fallbackPoly = clampPolyphony(parsed.midiPolyphony);
+      let devs: MidiDeviceEntry[] = [];
+      if (Array.isArray(parsed.midiDevices)) {
+        for (const d of parsed.midiDevices) {
+          if (typeof d === 'string') {
+            if (d && d !== 'Default') devs.push({ name: d, polyphony: fallbackPoly });
+          } else if (
+            d && typeof d === 'object' &&
+            typeof (d as MidiDeviceEntry).name === 'string' &&
+            (d as MidiDeviceEntry).name
+          ) {
+            devs.push({
+              name: (d as MidiDeviceEntry).name,
+              polyphony: clampPolyphony((d as MidiDeviceEntry).polyphony),
+            });
+          }
+        }
+      } else if (
         typeof parsed.midiDevice === 'string' &&
         parsed.midiDevice !== '' &&
         parsed.midiDevice !== 'Default'
       ) {
-        merged.midiDevices = [parsed.midiDevice];
+        devs = [{ name: parsed.midiDevice, polyphony: fallbackPoly }];
       }
+      merged.midiDevices = devs.slice(0, 3);
+      merged.midiPolyphony = fallbackPoly;
       return merged;
     }
   } catch (e) {

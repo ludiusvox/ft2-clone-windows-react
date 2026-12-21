@@ -7,6 +7,8 @@ import {
   resetConfig,
   saveConfig,
   loadConfigFromStorage,
+  clampPolyphony,
+  MidiDeviceEntry,
   InterpolationType,
   LatencyType,
   BitDepthType
@@ -95,17 +97,26 @@ export function Config() {
     }
   };
 
-  // Up to three MIDI devices can be selected for the polyphony pool; clicking
-  // a selected device removes it again.
+  // Up to three MIDI devices can be selected; each selected device reserves
+  // its own engine channels (its own polyphony). Clicking a selected device
+  // removes it again.
+  const midiEntries: MidiDeviceEntry[] = Array.isArray(config.midiDevices) ? config.midiDevices : [];
+
   const toggleMidiDevice = (dev: string) => {
-    const cur = Array.isArray(config.midiDevices) ? config.midiDevices : [];
-    if (cur.includes(dev)) {
-      setAppConfig({ midiDevices: cur.filter(d => d !== dev) });
-    } else if (cur.length >= 3) {
+    if (midiEntries.some(e => e.name === dev)) {
+      setAppConfig({ midiDevices: midiEntries.filter(e => e.name !== dev) });
+    } else if (midiEntries.length >= 3) {
       showStatus('Maximum of 3 MIDI devices — deselect one first.');
     } else {
-      setAppConfig({ midiDevices: [...cur, dev] });
+      // Newly selected devices start with the default polyphony count
+      setAppConfig({ midiDevices: [...midiEntries, { name: dev, polyphony: clampPolyphony(config.midiPolyphony) }] });
     }
+  };
+
+  const setDevicePolyphony = (dev: string, poly: number) => {
+    setAppConfig({
+      midiDevices: midiEntries.map(e => (e.name === dev ? { ...e, polyphony: clampPolyphony(poly) } : e)),
+    });
   };
 
   const renderSidebar = () => (
@@ -387,55 +398,61 @@ export function Config() {
     <div className="flex-1 flex p-2 gap-2 h-full text-xs overflow-y-auto">
       <div className="flex-1 modern-panel p-3 flex flex-col gap-2">
         <h3 className="font-bold mb-1">
-          MIDI Input Devices: <span className="text-textDim font-normal">(select up to 3 for polyphony)</span>
+          MIDI Input Devices: <span className="text-textDim font-normal">(select up to 3 — each device reserves its own channels)</span>
         </h3>
         <div className="flex-1 bg-black border border-border flex flex-col overflow-y-auto p-1 font-mono min-h-[100px]">
           {midiDevices.length === 0 && (
             <div className="px-1 py-0.5 text-textDim">(no MIDI input devices detected)</div>
           )}
           {midiDevices.map(dev => {
-            const selected = (config.midiDevices || []).includes(dev);
-            const slot = (config.midiDevices || []).indexOf(dev);
+            const entry = midiEntries.find(e => e.name === dev);
+            const selected = entry !== undefined;
+            const slot = midiEntries.findIndex(e => e.name === dev);
             return (
               <div
                 key={dev}
                 className={`px-1 py-0.5 cursor-pointer rounded truncate flex items-center gap-1.5 ${selected ? 'bg-accent/40 text-text font-bold' : 'text-textDim hover:text-white'}`}
                 onClick={() => toggleMidiDevice(dev)}
-                title={selected ? 'Click to remove from polyphony' : 'Click to add to polyphony'}
+                title={selected ? 'Click to remove from polyphony pools' : 'Click to add a polyphony pool for this device'}
               >
                 <span className="w-3 text-center shrink-0">{selected ? slot + 1 : ''}</span>
-                <span className="truncate">{dev}</span>
+                <span className="truncate flex-1">{dev}</span>
+                {selected && (
+                  <span className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      className="modern-btn !px-1.5 !py-0 text-[10px]"
+                      onClick={() => setDevicePolyphony(dev, entry.polyphony - 1)}
+                      title="Fewer reserved engine channels for this device"
+                    >-</button>
+                    <span
+                      className="font-mono w-6 text-center"
+                      title="Polyphony reserve: simultaneous engine channels this device may occupy"
+                    >{entry.polyphony}</span>
+                    <button
+                      className="modern-btn !px-1.5 !py-0 text-[10px]"
+                      onClick={() => setDevicePolyphony(dev, entry.polyphony + 1)}
+                      title="More reserved engine channels for this device"
+                    >+</button>
+                  </span>
+                )}
               </div>
             );
           })}
         </div>
-        <div className="flex items-center gap-2 mt-2">
-          <span className="text-textDim">MIDI polyphony voices:</span>
-          <button
-            className="modern-btn !px-2 !py-0.5 text-[11px]"
-            onClick={() => setAppConfig({ midiPolyphony: Math.max(1, config.midiPolyphony - 1) })}
-          >-</button>
-          <span className="font-mono w-6 text-center">{config.midiPolyphony}</span>
-          <button
-            className="modern-btn !px-2 !py-0.5 text-[11px]"
-            onClick={() => setAppConfig({ midiPolyphony: Math.min(32, config.midiPolyphony + 1) })}
-          >+</button>
-          <span className="text-textDim">additional engine channels shared by all selected devices (song channel count grows to fit)</span>
-        </div>
         <div className="flex items-center gap-1.5 mt-1 flex-wrap">
           <span className="text-textDim shrink-0">Polyphony devices:</span>
-          {(config.midiDevices || []).length === 0 && (
+          {midiEntries.length === 0 && (
             <span className="text-textDim italic">(none selected — first available device is used)</span>
           )}
-          {(config.midiDevices || []).map(dev => {
-            const live = midiDevices.includes(dev);
+          {midiEntries.map(entry => {
+            const live = midiDevices.includes(entry.name);
             return (
               <span
-                key={dev}
+                key={entry.name}
                 className={`px-1.5 py-0.5 rounded border text-[10px] font-mono ${live ? 'border-accent text-accent' : 'border-border text-textDim line-through'}`}
                 title={live ? 'Device detected' : 'Device not detected — power it on and its name appears here'}
               >
-                {dev}
+                {entry.name}
               </span>
             );
           })}

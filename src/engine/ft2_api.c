@@ -125,7 +125,7 @@ void ft2_api_stop(void) {
     songPlaying = false;
     playMode = PLAYMODE_IDLE;
     stopVoices();
-    ft2_midi_all_off();
+    ft2_midi_all_off(-1);
     setSongPos(0, 0, RESET_SONG_TICK);
     api_unlock();
 }
