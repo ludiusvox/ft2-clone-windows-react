@@ -229,13 +229,14 @@ typedef struct instr_t
 {
 	bool midiOn, mute;
 	uint8_t midiChannel, note2SampleLUT[96];
-	uint8_t volEnvLength, panEnvLength;
+	uint8_t volEnvLength, panEnvLength, resEnvLength;
 	uint8_t volEnvSustain, volEnvLoopStart, volEnvLoopEnd;
 	uint8_t panEnvSustain, panEnvLoopStart, panEnvLoopEnd;
-	uint8_t volEnvFlags, panEnvFlags;
+	uint8_t resEnvSustain, resEnvLoopStart, resEnvLoopEnd;
+	uint8_t volEnvFlags, panEnvFlags, resEnvFlags;
 	uint8_t autoVibType, autoVibSweep, autoVibDepth, autoVibRate;
 	uint16_t fadeout;
-	int16_t volEnvPoints[12][2], panEnvPoints[12][2], midiProgram, midiBend;
+	int16_t volEnvPoints[12][2], panEnvPoints[12][2], resEnvPoints[12][2], midiProgram, midiBend;
 	int16_t numSamples; // used by loader only
 	sample_t smp[16];
 } instr_t;
@@ -251,11 +252,11 @@ typedef struct channel_t
 	uint8_t patternLoopStartRow, patternLoopCounter, volSlideSpeed, fVolSlideUpSpeed, fVolSlideDownSpeed;
 	uint8_t fPitchSlideUpSpeed, fPitchSlideDownSpeed, efPitchSlideUpSpeed, efPitchSlideDownSpeed;
 	uint8_t pitchSlideUpSpeed, pitchSlideDownSpeed, noteRetrigSpeed, noteRetrigCounter, noteRetrigVol;
-	uint8_t volColumnVol, noteNum, panEnvPos, autoVibPos, volEnvPos, realVol, oldVol, outVol;
+	uint8_t volColumnVol, noteNum, panEnvPos, resEnvPos, autoVibPos, volEnvPos, realVol, oldVol, outVol;
 	uint8_t oldPan, outPan, finalPan;
-	int16_t midiPitch, volEnvDelta, volEnvValue, panEnvDelta, panEnvValue;
+	int16_t midiPitch, volEnvDelta, volEnvValue, panEnvDelta, panEnvValue, resEnvDelta, resEnvValue;
 	uint16_t outPeriod, realPeriod, finalPeriod, copyOfInstrAndNote, portamentoTargetPeriod, portamentoSpeed;
-	uint16_t volEnvTick, panEnvTick, autoVibAmp, autoVibSweep;
+	uint16_t volEnvTick, panEnvTick, resEnvTick, autoVibAmp, autoVibSweep;
 	uint16_t midiVibDepth, fadeoutVol, fadeoutSpeed;
 	int32_t smpStartPos;
 	float fFinalVol;

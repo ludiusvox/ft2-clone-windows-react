@@ -73,6 +73,13 @@ typedef struct
 
 	const float *fSincLUT;
 	float fVolume, fCurrVolumeL, fCurrVolumeR, fVolumeLDelta, fVolumeRDelta, fTargetVolumeL, fTargetVolumeR;
+
+	// Resonance envelope filter: per-voice RBJ biquad lowpass.
+	// filtActive == false bypasses the filter entirely (bit-identical output),
+	// so instruments without a resonance envelope are unaffected.
+	bool filtActive;
+	float filtK0, filtK1, filtK2, filtKA1, filtKA2; // normalized biquad coefficients
+	float filtZ1, filtZ2; // transposed direct-form state
 } voice_t;
 
 #ifdef _MSC_VER

@@ -17,10 +17,13 @@ import {
   Check,
   X,
   Play,
+  Save,
 } from 'lucide-react';
 
 interface Props {
   onModuleLoaded?: (info: ModuleInfo) => void;
+  onVxmLoaded?: (tb808Json: string | null) => void;
+  defaultSaveName?: string;
 }
 
 interface FileEntry {
@@ -36,7 +39,49 @@ interface DirectoryResult {
   entries: FileEntry[];
 }
 
-export function DiskOp({ onModuleLoaded }: Props) {
+interface VxmSaveSummary {
+  patterns: number;
+  instruments: number;
+  samples: number;
+  bytes: number;
+  tb808: boolean;
+}
+
+interface VxmLoadSummary {
+  info: ModuleInfo;
+  tb808: string | null;
+  patterns: number;
+  instruments: number;
+  samples: number;
+}
+
+const isVxmName = (name: string) => name.toLowerCase().endsWith('.vxm');
+
+/** Ask the TB-808 window (if open) for its current pattern JSON. Resolves null
+ *  after a short timeout when no TB-808 window answers. */
+const requestTb808State = (): Promise<string | null> =>
+  new Promise((resolve) => {
+    try {
+      const bc = new BroadcastChannel('ft2-sync');
+      const timer = window.setTimeout(() => {
+        try { bc.close(); } catch { /* ignore */ }
+        resolve(null);
+      }, 400);
+      bc.onmessage = (ev) => {
+        const d = ev.data;
+        if (d && d.type === 'vxm-tb808-state' && typeof d.json === 'string') {
+          window.clearTimeout(timer);
+          try { bc.close(); } catch { /* ignore */ }
+          resolve(d.json);
+        }
+      };
+      bc.postMessage({ type: 'vxm-request-tb808' });
+    } catch {
+      resolve(null);
+    }
+  });
+
+export function DiskOp({ onModuleLoaded, onVxmLoaded, defaultSaveName }: Props) {
   const [currentPath, setCurrentPath] = useState<string>('');
   const [parentPath, setParentPath] = useState<string | null>(null);
   const [inputPath, setInputPath] = useState<string>('');
@@ -45,7 +90,7 @@ export function DiskOp({ onModuleLoaded }: Props) {
   const [statusMsg, setStatusMsg] = useState<string>('Ready');
 
   // Modal states
-  const [modal, setModal] = useState<'mkdir' | 'rename' | 'delete' | null>(null);
+  const [modal, setModal] = useState<'mkdir' | 'rename' | 'delete' | 'vxmsave' | null>(null);
   const [modalInput, setModalInput] = useState<string>('');
 
   const loadDir = async (path: string) => {
@@ -97,9 +142,67 @@ export function DiskOp({ onModuleLoaded }: Props) {
     setSelectedFile(entry);
   };
 
+  const handleLoadVxm = async (fileToLoad?: FileEntry) => {
+    const target = fileToLoad || selectedFile;
+    if (!target || target.is_dir) return;
+
+    try {
+      setStatusMsg(`Loading VXM: ${target.name}...`);
+      const summary = await invoke<VxmLoadSummary>('load_vxm', { path: target.path });
+      setStatusMsg(
+        `Loaded VXM: ${summary.info.name || target.name} — ${summary.patterns} patterns, ` +
+        `${summary.instruments} instruments, ${summary.samples} samples` +
+        (summary.tb808 ? ' + TB-808 JSON' : '')
+      );
+      if (onModuleLoaded) onModuleLoaded(summary.info);
+      if (onVxmLoaded) onVxmLoaded(summary.tb808 ?? null);
+    } catch (err: any) {
+      console.error('[UI LOG] load_vxm failed:', err);
+      setStatusMsg(`Failed to load VXM: ${err}`);
+    }
+  };
+
+  const handleSaveVxm = async () => {
+    let name = modalInput.trim();
+    if (!name) {
+      setStatusMsg('Enter a VXM file name');
+      return;
+    }
+    if (!isVxmName(name)) name += '.vxm';
+    const targetPath = `${currentPath}/${name}`;
+
+    try {
+      setStatusMsg(`Saving VXM: ${name}...`);
+      // Grab the TB-808 pattern JSON when its window is open (400ms timeout).
+      const tb808Json = await requestTb808State();
+      const summary = await invoke<VxmSaveSummary>('save_vxm', { path: targetPath, tb808Json });
+      setStatusMsg(
+        `Saved VXM: ${summary.patterns} patterns, ${summary.instruments} instruments, ` +
+        `${summary.samples} samples (${(summary.bytes / 1024).toFixed(1)} KB)` +
+        (summary.tb808 ? ' + TB-808 JSON' : '')
+      );
+      setModal(null);
+      setModalInput('');
+      loadDir(currentPath);
+    } catch (err: any) {
+      console.error('[UI LOG] save_vxm failed:', err);
+      setStatusMsg(`Failed to save VXM: ${err}`);
+    }
+  };
+
+  const openSaveVxmModal = () => {
+    const base = (defaultSaveName || 'untitled').replace(/[\\/:*?"<>|]/g, '_') || 'untitled';
+    setModalInput(`${base}.vxm`);
+    setModal('vxmsave');
+  };
+
   const handleLoadSelectedModule = async (fileToLoad?: FileEntry) => {
     const target = fileToLoad || selectedFile;
     if (!target || target.is_dir) return;
+    if (isVxmName(target.name)) {
+      await handleLoadVxm(target);
+      return;
+    }
 
     try {
       setStatusMsg(`Loading module: ${target.name}...`);
@@ -116,6 +219,8 @@ export function DiskOp({ onModuleLoaded }: Props) {
   const handleEntryDoubleClick = async (entry: FileEntry) => {
     if (entry.is_dir) {
       loadDir(entry.path);
+    } else if (isVxmName(entry.name)) {
+      await handleLoadVxm(entry);
     } else {
       await handleLoadSelectedModule(entry);
     }
@@ -226,9 +331,16 @@ export function DiskOp({ onModuleLoaded }: Props) {
             className="modern-btn !py-1 !px-3 flex items-center gap-1 text-white font-bold bg-accent/80 hover:bg-accent disabled:opacity-40 shadow-sm"
             onClick={() => handleLoadSelectedModule()}
             disabled={!selectedFile || selectedFile.is_dir}
-            title="Load Selected Module File"
+            title="Load Selected Module File (or VXM project)"
           >
             <Play size={14} fill="currentColor" /> Load Module
+          </button>
+          <button
+            className="modern-btn !py-1 !px-3 flex items-center gap-1 text-purple-300 font-bold"
+            onClick={openSaveVxmModal}
+            title="Save project as VXM (module + TB-808 patterns)"
+          >
+            <Save size={14} /> Save VXM
           </button>
           <button
             className="modern-btn !py-1 !px-2 flex items-center gap-1 text-accent"
@@ -292,12 +404,14 @@ export function DiskOp({ onModuleLoaded }: Props) {
 
         {files.map((file, idx) => {
           const lower = file.name.toLowerCase();
+          const isVxm = !file.is_dir && isVxmName(file.name);
           const isModule = lower.endsWith('.xm') || lower.endsWith('.mod') || lower.endsWith('.s3m') || lower.endsWith('.it');
           const isAudio = lower.endsWith('.wav') || lower.endsWith('.mp3') || lower.endsWith('.flac') || lower.endsWith('.ogg');
           const isSelected = selectedFile?.path === file.path;
 
           let fileTypeLabel = 'FILE';
           if (file.is_dir) fileTypeLabel = '<DIR>';
+          else if (isVxm) fileTypeLabel = 'VXM';
           else if (isModule) fileTypeLabel = 'MODULE';
           else if (isAudio) fileTypeLabel = 'AUDIO';
 
@@ -309,6 +423,8 @@ export function DiskOp({ onModuleLoaded }: Props) {
                   ? 'bg-accent/30 text-white font-bold border border-accent/50'
                   : file.is_dir
                   ? 'text-accent hover:bg-accent/20 font-bold'
+                  : isVxm
+                  ? 'text-purple-300 hover:bg-purple-400/20 font-bold'
                   : isModule
                   ? 'text-note hover:bg-note/20'
                   : isAudio
@@ -321,7 +437,7 @@ export function DiskOp({ onModuleLoaded }: Props) {
               <div className="flex items-center gap-2 truncate min-w-0 pr-4">
                 {file.is_dir ? (
                   <Folder size={14} className="shrink-0" />
-                ) : isModule ? (
+                ) : isVxm || isModule ? (
                   <FileMusic size={14} className="shrink-0" />
                 ) : isAudio ? (
                   <FileAudio size={14} className="shrink-0" />
@@ -429,6 +545,37 @@ export function DiskOp({ onModuleLoaded }: Props) {
               </button>
               <button className="modern-btn !py-1 !px-3 text-red-400 hover:bg-red-400/20" onClick={handleDeleteEntry}>
                 <Trash2 size={14} /> Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {modal === 'vxmsave' && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
+          <div className="modern-panel bg-panel p-4 rounded border border-border w-full max-w-sm flex flex-col gap-3 shadow-xl">
+            <div className="text-sm font-bold text-purple-300 flex items-center gap-1.5">
+              <Save size={16} /> Save VXM Project
+            </div>
+            <div className="text-textDim text-xs">
+              Saves the complete project (song, patterns, instruments, envelopes incl. resonance,
+              samples) to <span className="text-text">{currentPath}</span>. If the TB-808 window is
+              open, its current patterns are embedded too.
+            </div>
+            <input
+              type="text"
+              className="bg-black text-text px-3 py-1.5 border border-border rounded focus:outline-none focus:border-accent w-full"
+              value={modalInput}
+              onChange={(e) => setModalInput(e.target.value)}
+              placeholder="project.vxm"
+              autoFocus
+              onKeyDown={(e) => e.key === 'Enter' && handleSaveVxm()}
+            />
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button className="modern-btn !py-1 !px-3" onClick={() => setModal(null)}>
+                <X size={14} /> Cancel
+              </button>
+              <button className="modern-btn !py-1 !px-3 text-purple-300" onClick={handleSaveVxm}>
+                <Check size={14} /> Save
               </button>
             </div>
           </div>

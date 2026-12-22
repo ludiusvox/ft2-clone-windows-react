@@ -94,6 +94,8 @@ typedef struct {
     int8_t fineTune;
     int8_t relativeNote;
     uint8_t is16Bit;
+    uint8_t panning; // added for VXM save/load
+    uint8_t flags;   // raw sample flags byte, added for VXM save/load
 } ft2_sample_info_t;
 
 int ft2_api_set_sample_loop(int instNum, int smpNum, uint8_t loopType, int32_t loopStart, int32_t loopLength);
@@ -154,6 +156,49 @@ void ft2_api_get_scopes(ft2_scope_channel_t *outScopes, int maxChannels);
 // Visible channel count (oscilloscope / pattern columns), clamped 4..32
 void ft2_api_set_visible_channels(int count);
 int ft2_api_get_visible_channels(void);
+
+// ==================== VXM project save/load support ====================
+// Bulk song state accessors used by the VXM save/load commands (src-tauri/src/vxm.rs).
+
+typedef struct {
+    char name[21];        // module name (20 chars + NUL)
+    int32_t bpm;
+    int32_t speed;
+    int32_t initialSpeed;
+    int32_t numChannels;
+    int32_t globalVolume;
+    int32_t songLength;   // number of orders
+    int32_t repeatStart;
+} ft2_song_params_t;
+
+void ft2_api_get_song_params(ft2_song_params_t *outParams);
+void ft2_api_set_song_params(const ft2_song_params_t *inParams);
+
+// Tears down the loaded song: stops playback, frees all patterns/instruments,
+// resets song parameters to defaults. Used before a VXM import.
+void ft2_api_reset_song(void);
+
+int ft2_api_instr_exists(int instNum);          // 1 if instrument slot is allocated
+int ft2_api_ensure_instrument(int instNum);     // allocate if missing; returns 1 on success
+void ft2_api_set_instrument_name(int instNum, const char *name);
+
+void ft2_api_set_orders(const uint8_t *orders, int count); // bulk order list + song length
+
+// Pattern cell blobs: flat arrays of note_t (5 bytes: note,instr,vol,efx,efxData),
+// row-major with a MAX_CHANNELS (32) stride. get returns bytes copied (0 = empty),
+// set replaces the whole pattern (allocating as needed) and returns 0 on success.
+int ft2_api_get_pattern_rows(int patt, uint8_t *outCells, int maxCells);
+int ft2_api_set_pattern_rows(int patt, int numRows, const uint8_t *cells, int cellBytes);
+
+// Raw sample audio as stored in the engine (absolute samples, native endian:
+// 1 byte/sample 8-bit, 2 bytes/sample 16-bit). get returns bytes copied (0 = none).
+int ft2_api_get_sample_raw(int instNum, int smpNum, uint8_t *outBuf, int maxBytes);
+
+// Replaces a sample slot's header + audio buffer. hdr supplies length/loop/volume/
+// finetune/flags/panning/relativeNote; data supplies the raw audio bytes.
+// Returns 0 on success, -1 on bad arguments.
+int ft2_api_set_sample_data(int instNum, int smpNum, const ft2_sample_info_t *hdr, const uint8_t *data, int byteLen);
+void ft2_api_set_sample_name(int instNum, int smpNum, const char *name);
 
 #ifdef __cplusplus
 }

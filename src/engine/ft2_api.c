@@ -1,6 +1,7 @@
 #include "ft2_api.h"
 #include "ft2_header.h"
 #include "ft2_audio.h"
+#include "ft2_wav_renderer.h"
 #include "ft2_replayer.h"
 #include "ft2_tables.h"
 #include "ft2_structs.h"
@@ -263,7 +264,17 @@ void ft2_api_render_interleaved(float *buffer, int numFrames) {
         memset(buffer, 0, numFrames * 2 * sizeof(float));
         return;
     }
-    ft2_audio_render_float(buffer, (uint32_t)numFrames);
+    // ft2_audio_render_float mixes into an internal buffer of maxSamplesPerTick
+    // samples (see setupAudioBuffers); segment the request so ANY numFrames is
+    // safe — a single oversized call would write out of bounds (heap corruption).
+    const int32_t maxFreq = MAX(MAX_AUDIO_FREQ, MAX_WAV_RENDER_FREQ);
+    const int maxSeg = (int)ceil((double)maxFreq / (double)(MIN_BPM / 2.5)) + 1;
+    int off = 0;
+    while (off < numFrames) {
+        int n = (numFrames - off) < maxSeg ? (numFrames - off) : maxSeg;
+        ft2_audio_render_float(buffer + (size_t)off * 2, (uint32_t)n);
+        off += n;
+    }
     api_unlock();
 }
 
@@ -552,6 +563,8 @@ int ft2_api_get_sample_info(int instNum, int smpNum, ft2_sample_info_t *outInfo)
         outInfo->fineTune = s->finetune;
         outInfo->relativeNote = s->relativeNote;
         outInfo->is16Bit = (s->flags & SAMPLE_16BIT) ? 1 : 0;
+        outInfo->panning = s->panning;
+        outInfo->flags = s->flags;
     }
     api_unlock();
     return 0;
@@ -1033,6 +1046,13 @@ int ft2_api_get_envelope(int instNum, int envType, ft2_envelope_t *outEnv) {
         outEnv->loopStart = ins->volEnvLoopStart;
         outEnv->loopEnd = ins->volEnvLoopEnd;
         memcpy(outEnv->points, ins->volEnvPoints, sizeof(outEnv->points));
+    } else if (envType == 2) { // Resonance envelope
+        outEnv->flags = ins->resEnvFlags;
+        outEnv->numPoints = ins->resEnvLength;
+        outEnv->sustainPoint = ins->resEnvSustain;
+        outEnv->loopStart = ins->resEnvLoopStart;
+        outEnv->loopEnd = ins->resEnvLoopEnd;
+        memcpy(outEnv->points, ins->resEnvPoints, sizeof(outEnv->points));
     } else { // Panning envelope
         outEnv->flags = ins->panEnvFlags;
         outEnv->numPoints = ins->panEnvLength;
@@ -1066,6 +1086,13 @@ int ft2_api_set_envelope(int instNum, int envType, const ft2_envelope_t *inEnv) 
         ins->volEnvLoopStart = inEnv->loopStart;
         ins->volEnvLoopEnd = inEnv->loopEnd;
         memcpy(ins->volEnvPoints, inEnv->points, sizeof(ins->volEnvPoints));
+    } else if (envType == 2) { // Resonance envelope
+        ins->resEnvFlags = inEnv->flags;
+        ins->resEnvLength = inEnv->numPoints > 12 ? 12 : inEnv->numPoints;
+        ins->resEnvSustain = inEnv->sustainPoint;
+        ins->resEnvLoopStart = inEnv->loopStart;
+        ins->resEnvLoopEnd = inEnv->loopEnd;
+        memcpy(ins->resEnvPoints, inEnv->points, sizeof(ins->resEnvPoints));
     } else { // Panning envelope
         ins->panEnvFlags = inEnv->flags;
         ins->panEnvLength = inEnv->numPoints > 12 ? 12 : inEnv->numPoints;
@@ -1209,5 +1236,290 @@ void ft2_api_get_scopes(ft2_scope_channel_t *outScopes, int maxChannels) {
         }
     }
 
+    api_unlock();
+}
+
+/* ==================== VXM project save/load support ==================== */
+
+void ft2_api_get_song_params(ft2_song_params_t *outParams) {
+    if (!outParams) return;
+    memset(outParams, 0, sizeof(ft2_song_params_t));
+    api_lock();
+    memcpy(outParams->name, song.name, 20);
+    outParams->name[20] = '\0';
+    outParams->bpm = song.BPM;
+    outParams->speed = song.speed;
+    outParams->initialSpeed = song.initialSpeed;
+    outParams->numChannels = song.numChannels;
+    outParams->globalVolume = song.globalVolume;
+    outParams->songLength = song.songLength;
+    outParams->repeatStart = song.songLoopStart;
+    api_unlock();
+}
+
+void ft2_api_set_song_params(const ft2_song_params_t *inParams) {
+    if (!inParams) return;
+    api_lock();
+
+    memcpy(song.name, inParams->name, 20);
+    song.name[20] = '\0';
+
+    int32_t bpm = inParams->bpm;
+    if (bpm < 32) bpm = 32;
+    if (bpm > 255) bpm = 255;
+    song.BPM = (uint16_t)bpm;
+
+    int32_t speed = inParams->speed;
+    if (speed < 1) speed = 1;
+    if (speed > 31) speed = 31;
+    song.speed = (uint16_t)speed;
+
+    int32_t ispeed = inParams->initialSpeed;
+    if (ispeed < 1) ispeed = 1;
+    if (ispeed > 31) ispeed = 31;
+    song.initialSpeed = (uint16_t)ispeed;
+
+    int32_t nc = inParams->numChannels;
+    if (nc < 1) nc = 1;
+    if (nc > MAX_CHANNELS) nc = MAX_CHANNELS;
+    song.numChannels = (int16_t)nc;
+
+    int32_t gv = inParams->globalVolume;
+    if (gv < 0) gv = 0;
+    if (gv > 64) gv = 64;
+    song.globalVolume = (uint16_t)gv;
+
+    int32_t sl = inParams->songLength;
+    if (sl < 1) sl = 1;
+    if (sl > MAX_ORDERS) sl = MAX_ORDERS;
+    song.songLength = (uint16_t)sl;
+
+    int32_t rs = inParams->repeatStart;
+    if (rs < 0) rs = 0;
+    if (rs > MAX_ORDERS - 1) rs = MAX_ORDERS - 1;
+    song.songLoopStart = (uint16_t)rs;
+
+    song.songPos = 0;
+    song.pattNum = 0;
+    song.row = 0;
+    song.tick = 0;
+    song.currNumRows = 0;
+
+    setMixerBPM(song.BPM);
+    ft2_midi_on_module_load(); // MIDI voice pool starts above the module's channels
+    api_unlock();
+}
+
+void ft2_api_reset_song(void) {
+    api_lock();
+    stopVoices();
+    songPlaying = false;
+    playMode = PLAYMODE_IDLE;
+    freeAllPatterns();
+    freeAllInstr();
+    memset(patternNumRows, 0, sizeof(patternNumRows));
+    memset(song.name, 0, sizeof(song.name));
+    memset(song.instrName, 0, sizeof(song.instrName));
+    memset(song.orders, 0, sizeof(song.orders));
+    song.songPos = 0;
+    song.pattNum = 0;
+    song.row = 0;
+    song.tick = 0;
+    song.currNumRows = 0;
+    song.songLength = 1;
+    song.songLoopStart = 0;
+    song.numChannels = 8;
+    song.speed = 6;
+    song.initialSpeed = 6;
+    song.BPM = 125;
+    song.globalVolume = 64;
+    song.pBreakFlag = false;
+    song.posJumpFlag = false;
+    song.isModified = false;
+    setMixerBPM(song.BPM);
+    api_unlock();
+}
+
+int ft2_api_instr_exists(int instNum) {
+    if (instNum < 1 || instNum > MAX_INST) return 0;
+    api_lock();
+    int exists = (instr[instNum] != NULL) ? 1 : 0;
+    api_unlock();
+    return exists;
+}
+
+int ft2_api_ensure_instrument(int instNum) {
+    if (instNum < 1 || instNum > MAX_INST) return 0;
+    api_lock();
+    if (instr[instNum] == NULL) {
+        allocateInstr((int16_t)instNum);
+    }
+    int ok = (instr[instNum] != NULL) ? 1 : 0;
+    api_unlock();
+    return ok;
+}
+
+void ft2_api_set_instrument_name(int instNum, const char *name) {
+    if (instNum < 1 || instNum > MAX_INST || !name) return;
+    api_lock();
+    size_t n = strlen(name);
+    if (n > 22) n = 22;
+    memcpy(song.instrName[instNum], name, n);
+    song.instrName[instNum][n] = '\0';
+    api_unlock();
+}
+
+void ft2_api_set_orders(const uint8_t *orders, int count) {
+    if (!orders) return;
+    if (count < 1) count = 1;
+    if (count > MAX_ORDERS) count = MAX_ORDERS;
+    api_lock();
+    memcpy(song.orders, orders, (size_t)count);
+    memset(song.orders + count, 0, sizeof(song.orders) - (size_t)count);
+    song.songLength = (uint16_t)count;
+    if (song.songPos >= count) song.songPos = count - 1;
+    if (song.songLoopStart >= (uint16_t)count) song.songLoopStart = (uint16_t)(count - 1);
+    api_unlock();
+}
+
+int ft2_api_get_pattern_rows(int patt, uint8_t *outCells, int maxCells) {
+    if (patt < 0 || patt >= MAX_PATTERNS || !outCells || maxCells <= 0) return -1;
+    api_lock();
+    int numRows = patternNumRows[patt];
+    int byteCount = 0;
+    if (numRows > 0) {
+        byteCount = numRows * MAX_CHANNELS * (int)sizeof(note_t);
+        if (byteCount > maxCells) byteCount = maxCells;
+        if (pattern[patt] != NULL) {
+            memcpy(outCells, pattern[patt], (size_t)byteCount);
+        } else {
+            memset(outCells, 0, (size_t)byteCount);
+        }
+    }
+    api_unlock();
+    return byteCount;
+}
+
+int ft2_api_set_pattern_rows(int patt, int numRows, const uint8_t *cells, int cellBytes) {
+    if (patt < 0 || patt >= MAX_PATTERNS || numRows < 1 || numRows > MAX_PATT_LEN) return -1;
+    api_lock();
+    int needBytes = numRows * MAX_CHANNELS * (int)sizeof(note_t);
+    if (pattern[patt] == NULL || patternNumRows[patt] != numRows) {
+        note_t *newPatt = (note_t *)calloc((size_t)numRows * MAX_CHANNELS, sizeof(note_t));
+        if (newPatt == NULL) {
+            api_unlock();
+            return -1;
+        }
+        free(pattern[patt]);
+        pattern[patt] = newPatt;
+    }
+    patternNumRows[patt] = (int16_t)numRows;
+    if (cells != NULL && cellBytes > 0) {
+        int copyBytes = (cellBytes < needBytes) ? cellBytes : needBytes;
+        memcpy(pattern[patt], cells, (size_t)copyBytes);
+        if (copyBytes < needBytes) {
+            memset((uint8_t *)pattern[patt] + copyBytes, 0, (size_t)(needBytes - copyBytes));
+        }
+    } else {
+        memset(pattern[patt], 0, (size_t)needBytes);
+    }
+    api_unlock();
+    return 0;
+}
+
+int ft2_api_get_sample_raw(int instNum, int smpNum, uint8_t *outBuf, int maxBytes) {
+    if (instNum < 1 || instNum > MAX_INST || smpNum < 0 || smpNum >= MAX_SMP_PER_INST || !outBuf || maxBytes <= 0) return -1;
+    api_lock();
+    int n = 0;
+    instr_t *ins = instr[instNum];
+    if (ins != NULL) {
+        sample_t *s = &ins->smp[smpNum];
+        if (s->dataPtr != NULL && s->length > 0) {
+            int byteLen = (int)s->length * ((s->flags & SAMPLE_16BIT) ? 2 : 1);
+            n = (byteLen < maxBytes) ? byteLen : maxBytes;
+            memcpy(outBuf, s->dataPtr, (size_t)n);
+        }
+    }
+    api_unlock();
+    return n;
+}
+
+int ft2_api_set_sample_data(int instNum, int smpNum, const ft2_sample_info_t *hdr, const uint8_t *data, int byteLen) {
+    if (instNum < 1 || instNum > MAX_INST || smpNum < 0 || smpNum >= MAX_SMP_PER_INST || !hdr) return -1;
+    api_lock();
+    if (instr[instNum] == NULL) {
+        allocateInstr((int16_t)instNum);
+    }
+    instr_t *ins = instr[instNum];
+    if (ins == NULL) {
+        api_unlock();
+        return -1;
+    }
+
+    sample_t *s = &ins->smp[smpNum];
+    freeSmpData(s);
+    memset(s, 0, sizeof(sample_t));
+    s->panning = 128;
+    s->volume = 64;
+
+    int32_t length = hdr->length;
+    if (length < 0) length = 0;
+    if (length > MAX_SAMPLE_LEN) length = MAX_SAMPLE_LEN;
+    s->length = length;
+
+    int volume = hdr->volume;
+    if (volume < 0) volume = 0;
+    if (volume > 64) volume = 64;
+    s->volume = (uint8_t)volume;
+    s->finetune = hdr->fineTune;
+    s->relativeNote = hdr->relativeNote;
+    s->flags = hdr->flags;
+    s->flags = (uint8_t)((s->flags & ~(uint8_t)0x03) | (hdr->loopType & (uint8_t)0x03)); // loop type lives in the low flags bits
+    s->panning = hdr->panning;
+
+    int32_t loopStart = hdr->loopStart;
+    if (loopStart < 0) loopStart = 0;
+    if (loopStart > length) loopStart = length;
+    int32_t loopLength = hdr->loopLength;
+    if (loopLength < 0) loopLength = 0;
+    if (loopStart + loopLength > length) loopLength = length - loopStart;
+    s->loopStart = loopStart;
+    s->loopLength = loopLength;
+
+    if (length > 0 && data != NULL && byteLen > 0) {
+        int bytesPerSample = (s->flags & SAMPLE_16BIT) ? 2 : 1;
+        int needBytes = (int)length * bytesPerSample;
+        int8_t *buf = (int8_t *)malloc((size_t)needBytes + SAMPLE_PAD_LENGTH);
+        if (buf != NULL) {
+            memset(buf, 0, (size_t)needBytes + SAMPLE_PAD_LENGTH);
+            int copyBytes = (byteLen < needBytes) ? byteLen : needBytes;
+            memcpy(buf + SMP_DAT_OFFSET, data, (size_t)copyBytes);
+            s->origDataPtr = buf;
+            s->dataPtr = buf + SMP_DAT_OFFSET;
+        } else {
+            s->length = 0; // out of memory: leave the sample empty
+        }
+    }
+    api_unlock();
+    return 0;
+}
+
+void ft2_api_set_sample_name(int instNum, int smpNum, const char *name) {
+    if (instNum < 1 || instNum > MAX_INST || smpNum < 0 || smpNum >= MAX_SMP_PER_INST || !name) return;
+    api_lock();
+    if (name[0] == '\0' && instr[instNum] == NULL) {
+        api_unlock();
+        return; // don't allocate an instrument just for an empty name
+    }
+    if (instr[instNum] == NULL) {
+        allocateInstr((int16_t)instNum);
+    }
+    instr_t *ins = instr[instNum];
+    if (ins != NULL) {
+        size_t n = strlen(name);
+        if (n > 22) n = 22;
+        memcpy(ins->smp[smpNum].name, name, n);
+        ins->smp[smpNum].name[n] = '\0';
+    }
     api_unlock();
 }

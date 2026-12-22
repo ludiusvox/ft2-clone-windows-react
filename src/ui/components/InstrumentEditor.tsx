@@ -55,11 +55,34 @@ const DEFAULT_PAN_ENV: Ft2Envelope = {
   ]
 };
 
+const DEFAULT_RES_ENV: Ft2Envelope = {
+  flags: 0,
+  num_points: 2,
+  sustain_point: 0,
+  loop_start: 0,
+  loop_end: 1,
+  points: [
+    [0, 32],
+    [100, 32],
+    [0, 0], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0]
+  ]
+};
+
+type EnvType = 0 | 1 | 2; // 0 = volume, 1 = panning, 2 = resonance
+
+const ENV_TABS: { label: string; type: EnvType; color: string }[] = [
+  { label: 'Volume', type: 0, color: '#F7768E' },
+  { label: 'Panning', type: 1, color: '#7DCFFF' },
+  { label: 'Resonance', type: 2, color: '#B388FF' },
+];
+
 export function InstrumentEditor({ selectedInstr, moduleInfo, selectedSample, setSelectedSample }: Props) {
   const instName = moduleInfo?.instrument_names[selectedInstr - 1] || '';
 
   const [volEnv, setVolEnv] = useState<Ft2Envelope>(DEFAULT_VOL_ENV);
   const [panEnv, setPanEnv] = useState<Ft2Envelope>(DEFAULT_PAN_ENV);
+  const [resEnv, setResEnv] = useState<Ft2Envelope>(DEFAULT_RES_ENV);
+  const [envTab, setEnvTab] = useState<EnvType>(0);
   const [sampleMap, setSampleMap] = useState<number[]>(Array(96).fill(0));
   const [params, setParams] = useState<Ft2InstrumentParams>({
     volume: 64,
@@ -78,6 +101,10 @@ export function InstrumentEditor({ selectedInstr, moduleInfo, selectedSample, se
       const pEnv = await invoke<Ft2Envelope>('get_envelope', { instNum: selectedInstr, envType: 1 });
       if (pEnv && pEnv.num_points > 0) setPanEnv(pEnv);
       else setPanEnv(DEFAULT_PAN_ENV);
+
+      const rEnv = await invoke<Ft2Envelope>('get_envelope', { instNum: selectedInstr, envType: 2 });
+      if (rEnv && rEnv.num_points > 0) setResEnv(rEnv);
+      else setResEnv(DEFAULT_RES_ENV);
 
       const p = await invoke<Ft2InstrumentParams>('get_instrument_params', { instNum: selectedInstr });
       if (p) setParams(p);
@@ -102,6 +129,17 @@ export function InstrumentEditor({ selectedInstr, moduleInfo, selectedSample, se
   const updatePanEnv = (next: Ft2Envelope) => {
     setPanEnv(next);
     invoke('set_envelope', { instNum: selectedInstr, envType: 1, env: next });
+  };
+
+  const updateResEnv = (next: Ft2Envelope) => {
+    setResEnv(next);
+    invoke('set_envelope', { instNum: selectedInstr, envType: 2, env: next });
+  };
+
+  const applyEnv = (envType: EnvType, next: Ft2Envelope) => {
+    if (envType === 0) updateVolEnv(next);
+    else if (envType === 1) updatePanEnv(next);
+    else updateResEnv(next);
   };
 
   const updateParams = (next: Ft2InstrumentParams) => {
@@ -136,7 +174,7 @@ export function InstrumentEditor({ selectedInstr, moduleInfo, selectedSample, se
     triggerTestNote(note);
   };
 
-  const handleEnvelopeClick = (envType: 0 | 1, e: React.MouseEvent<SVGSVGElement>) => {
+  const handleEnvelopeClick = (envType: EnvType, e: React.MouseEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const clickX = e.clientX - rect.left;
     const clickY = e.clientY - rect.top;
@@ -145,7 +183,7 @@ export function InstrumentEditor({ selectedInstr, moduleInfo, selectedSample, se
     const tick = Math.round((clickX / rect.width) * maxTicks);
     const val = Math.round(64 - (clickY / rect.height) * 64);
 
-    const env = envType === 0 ? volEnv : panEnv;
+    const env = envType === 0 ? volEnv : envType === 1 ? panEnv : resEnv;
     if (env.num_points >= 12) return;
 
     const newPoints = env.points.map(pt => [...pt]);
@@ -164,11 +202,10 @@ export function InstrumentEditor({ selectedInstr, moduleInfo, selectedSample, se
       points: newPoints
     };
 
-    if (envType === 0) updateVolEnv(next);
-    else updatePanEnv(next);
+    applyEnv(envType, next);
   };
 
-  const renderEnvelopeGraph = (envType: 0 | 1, env: Ft2Envelope, color: string) => {
+  const renderEnvelopeGraph = (envType: EnvType, env: Ft2Envelope, color: string) => {
     const num = Math.max(1, Math.min(12, env.num_points));
     const activePts = env.points.slice(0, num);
     const maxTicks = 325;
@@ -209,8 +246,8 @@ export function InstrumentEditor({ selectedInstr, moduleInfo, selectedSample, se
     );
   };
 
-  const renderEnvelopeSection = (title: string, envType: 0 | 1, color: string) => {
-    const env = envType === 0 ? volEnv : panEnv;
+  const renderEnvelopeSection = (title: string, envType: EnvType, color: string) => {
+    const env = envType === 0 ? volEnv : envType === 1 ? panEnv : resEnv;
     const isEnabled = (env.flags & 1) !== 0;
     const isSustain = (env.flags & 2) !== 0;
     const isLoop = (env.flags & 4) !== 0;
@@ -218,8 +255,7 @@ export function InstrumentEditor({ selectedInstr, moduleInfo, selectedSample, se
     const toggleFlag = (bit: number) => {
       const nextFlags = env.flags ^ bit;
       const next = { ...env, flags: nextFlags };
-      if (envType === 0) updateVolEnv(next);
-      else updatePanEnv(next);
+      applyEnv(envType, next);
     };
 
     const addPoint = () => {
@@ -228,36 +264,31 @@ export function InstrumentEditor({ selectedInstr, moduleInfo, selectedSample, se
       const newPoints = env.points.map(p => [...p]);
       newPoints[env.num_points] = [Math.min(325, lastPt[0] + 20), lastPt[1]];
       const next = { ...env, num_points: env.num_points + 1, points: newPoints };
-      if (envType === 0) updateVolEnv(next);
-      else updatePanEnv(next);
+      applyEnv(envType, next);
     };
 
     const delPoint = () => {
       if (env.num_points <= 2) return;
       const next = { ...env, num_points: env.num_points - 1 };
-      if (envType === 0) updateVolEnv(next);
-      else updatePanEnv(next);
+      applyEnv(envType, next);
     };
 
     const changeSustain = (delta: number) => {
       const p = Math.max(0, Math.min(env.num_points - 1, env.sustain_point + delta));
       const next = { ...env, sustain_point: p };
-      if (envType === 0) updateVolEnv(next);
-      else updatePanEnv(next);
+      applyEnv(envType, next);
     };
 
     const changeLoopStart = (delta: number) => {
       const p = Math.max(0, Math.min(env.loop_end, env.loop_start + delta));
       const next = { ...env, loop_start: p };
-      if (envType === 0) updateVolEnv(next);
-      else updatePanEnv(next);
+      applyEnv(envType, next);
     };
 
     const changeLoopEnd = (delta: number) => {
       const p = Math.max(env.loop_start, Math.min(env.num_points - 1, env.loop_end + delta));
       const next = { ...env, loop_end: p };
-      if (envType === 0) updateVolEnv(next);
-      else updatePanEnv(next);
+      applyEnv(envType, next);
     };
 
     return (
@@ -360,8 +391,18 @@ export function InstrumentEditor({ selectedInstr, moduleInfo, selectedSample, se
 
       <div className="flex-1 flex gap-2 overflow-hidden min-h-0">
         <div className="flex-[5] flex flex-col gap-2 min-h-0">
-          {renderEnvelopeSection("Volume", 0, "#F7768E")}
-          {renderEnvelopeSection("Panning", 1, "#7DCFFF")}
+          <div className="flex gap-1 shrink-0">
+            {ENV_TABS.map((t) => (
+              <button
+                key={t.type}
+                className={`modern-btn flex-1 !py-1 text-[11px] font-bold ${envTab === t.type ? '!bg-accent !text-white' : ''}`}
+                onClick={() => setEnvTab(t.type)}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+          {renderEnvelopeSection(ENV_TABS[envTab].label, envTab, ENV_TABS[envTab].color)}
         </div>
 
         <div className="flex-[3] modern-panel flex flex-col p-3 gap-2 overflow-y-auto">

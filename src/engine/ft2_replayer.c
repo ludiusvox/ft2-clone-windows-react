@@ -383,6 +383,15 @@ void triggerInstrument(channel_t *ch)
 			ch->panEnvPos = 0;
 		}
 
+		// reset resonance envelope
+		if (ins->resEnvFlags & ENV_ENABLED)
+		{
+			ch->resEnvTick = 65535; // will be increased to 0 on envelope handling
+			ch->resEnvPos = 0;
+			ch->resEnvDelta = 0;
+			ch->resEnvValue = 0;
+		}
+
 		// reset fadeout
 		ch->fadeoutSpeed = ins->fadeout;
 
@@ -425,6 +434,12 @@ void keyOff(channel_t *ch)
 		ch->realVol = 0;
 		ch->outVol = 0;
 		ch->status |= CS_UPDATE_VOL + CS_USE_QUICK_VOLRAMP;
+	}
+
+	if (ins->resEnvFlags & ENV_ENABLED)
+	{
+		if (ch->resEnvTick >= (uint16_t)ins->resEnvPoints[ch->resEnvPos][0])
+			ch->resEnvTick = ins->resEnvPoints[ch->resEnvPos][0] - 1;
 	}
 
 	if (!(ins->panEnvFlags & ENV_ENABLED)) // FT2 logic bug!
@@ -1722,6 +1737,102 @@ void updateVolPanAutoVib(channel_t *ch)
 	else
 	{
 		ch->finalPan = ch->outPan;
+	}
+
+	// *** RESONANCE ENVELOPE ***
+	// Same math as the volume envelope; tracks state per tick. The engine has no
+	// filter stage yet, so ch->resEnvValue is not routed to audio — but the
+	// envelope ticks, loops and sustains exactly like the volume envelope, and is
+	// saved/loaded with the instrument (VXM) and editable in the instrument editor.
+
+	if (ins->resEnvFlags & ENV_ENABLED)
+	{
+		envDidInterpolate = false;
+		envPos = ch->resEnvPos;
+
+		ch->resEnvTick++;
+
+		if (ch->resEnvTick == ins->resEnvPoints[envPos][0])
+		{
+			ch->resEnvValue = (int8_t)ins->resEnvPoints[envPos][1] << 8;
+
+			envPos++;
+			if (ins->resEnvFlags & ENV_LOOP)
+			{
+				envPos--;
+
+				if (envPos == ins->resEnvLoopEnd)
+				{
+					if (!(ins->resEnvFlags & ENV_SUSTAIN) || envPos != ins->resEnvSustain || !ch->keyOff)
+					{
+						envPos = ins->resEnvLoopStart;
+						ch->resEnvTick = ins->resEnvPoints[envPos][0];
+						ch->resEnvValue = (int8_t)ins->resEnvPoints[envPos][1] << 8;
+					}
+				}
+
+				envPos++;
+			}
+
+			if (envPos < ins->resEnvLength)
+			{
+				envInterpolateFlag = true;
+				if ((ins->resEnvFlags & ENV_SUSTAIN) && !ch->keyOff)
+				{
+					if (envPos-1 == ins->resEnvSustain)
+					{
+						envPos--;
+						ch->resEnvDelta = 0;
+						envInterpolateFlag = false;
+					}
+				}
+
+				if (envInterpolateFlag)
+				{
+					ch->resEnvPos = envPos;
+
+					const int16_t x0 = ins->resEnvPoints[envPos-1][0];
+					const int16_t x1 = ins->resEnvPoints[envPos-0][0];
+
+					const int16_t xDiff = x1 - x0;
+					if (xDiff > 0)
+					{
+						const int16_t y0 = ins->resEnvPoints[envPos-1][1];
+						const int16_t y1 = ins->resEnvPoints[envPos-0][1];
+
+						const int8_t yDiff = (int8_t)(y1 - y0);
+						ch->resEnvDelta = (yDiff << 8) / xDiff;
+
+						envDidInterpolate = true;
+					}
+					else
+					{
+						ch->resEnvDelta = 0;
+					}
+				}
+			}
+			else
+			{
+				ch->resEnvDelta = 0;
+			}
+		}
+
+		if (!envDidInterpolate)
+		{
+			ch->resEnvValue += ch->resEnvDelta;
+
+			// FT2 tests the upper byte here (unsigned test!)
+			const uint8_t envHiByte = (uint8_t)((uint16_t)ch->resEnvValue >> 8);
+			if (envHiByte > 64)
+			{
+				if (envHiByte <= 160) // 160 unsigned is -64 signed
+					ch->resEnvValue = 64*256;
+				else
+					ch->resEnvValue = 0;
+
+				ch->resEnvDelta = 0;
+			}
+		}
 	}
 
 	// *** AUTO VIBRATO ***

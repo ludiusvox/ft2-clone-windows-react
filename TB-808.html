@@ -1376,12 +1376,26 @@ class TR808Sequencer {
   }
 
   importJSON(jsonStr) {
-    const data = JSON.parse(jsonStr);
-    if (data.bpm) this.bpm = data.bpm;
+    const data = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr;
+    if (!data || typeof data !== 'object') return;
+    if (data.bpm) this.bpm = Math.max(40, Math.min(300, Math.round(data.bpm)));
+    if (data.fineOffset !== undefined && data.fineOffset !== null) this.fineOffset = data.fineOffset;
     if (data.preScale) this.preScale = data.preScale;
-    if (data.basicBanks) this.basicBanks = data.basicBanks;
-    if (data.fillBanks) this.fillBanks = data.fillBanks;
-    if (data.engineParams) Object.assign(this.engine.params, data.engineParams);
+    const bankOk = (b) => b && b.A && b.A.steps1 && b.B && b.B.steps1;
+    if (Array.isArray(data.basicBanks) && data.basicBanks.length === 12 && data.basicBanks.every(bankOk)) {
+      this.basicBanks = data.basicBanks;
+    }
+    if (Array.isArray(data.fillBanks) && data.fillBanks.length === 4 && data.fillBanks.every(bankOk)) {
+      this.fillBanks = data.fillBanks;
+    }
+    if (data.engineParams && typeof data.engineParams === 'object') {
+      Object.assign(this.engine.params, data.engineParams);
+    }
+    if (Array.isArray(data.songTrack)) this.songTrack = data.songTrack;
+    this.songIndex = 0;
+    if (this.mode === 'PLAY_TRACK' && this.songTrack.length > 0) {
+      this.activeBasicBank = this.songTrack[0];
+    }
   }
 }
 
@@ -1665,7 +1679,7 @@ const tempoKnob = createContinuousKnob(document.getElementById('tempoKnobSvg'), 
   }
 });
 
-createContinuousKnob(document.getElementById('fineKnobSvg'), {
+const fineKnob = createContinuousKnob(document.getElementById('fineKnobSvg'), {
   initial: 0.5,
   size: 60,
   capColor: '#1b1b1d',
@@ -2257,8 +2271,44 @@ syncChannel.onmessage = (event) => {
       }
     }
     updateStatus();
+  } else if (event.data && event.data.type === 'vxm-request-tb808') {
+    // Main window is saving a VXM project: hand over the current pattern state.
+    try {
+      syncChannel.postMessage({ type: 'vxm-tb808-state', json: seq.exportJSON() });
+    } catch (err) {
+      console.error('TB-808 export for VXM failed:', err);
+    }
+  } else if (event.data && event.data.type === 'vxm-import-tb808') {
+    // A VXM project was loaded in the main window: restore its drum patterns.
+    applyVxmTb808(event.data.json);
   }
 };
+
+/* --- VXM project integration --- */
+function applyVxmTb808(jsonStr) {
+  try {
+    seq.importJSON(jsonStr);
+    // Sync UI widgets to the imported state (false = don't re-fire onChange).
+    const knobVal = Math.max(0, Math.min(1, (seq.bpm - 40) / 260));
+    tempoKnob.setValue(knobVal, false);
+    fineKnob.setValue(Math.max(0, Math.min(1, (seq.fineOffset + 15) / 30)), false);
+    setPreScale(seq.preScale);
+    renderSteps();
+    updateStatus();
+  } catch (err) {
+    console.error('VXM TB-808 import failed:', err);
+  }
+}
+
+// Restore the drum state embedded in the last loaded VXM project, if any.
+(function restoreVxmTb808() {
+  try {
+    const saved = localStorage.getItem('vxm.tb808');
+    if (saved) applyVxmTb808(saved);
+  } catch (err) {
+    console.error('VXM TB-808 restore failed:', err);
+  }
+})();
 </script>
 </body>
 </html>

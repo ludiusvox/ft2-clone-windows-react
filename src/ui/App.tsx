@@ -181,6 +181,19 @@ function App() {
     invoke('set_playback_position', { song_pos: 0, row: 0 }).catch(() => {});
   };
 
+  // VXM load: hand the embedded TB-808 drum JSON to the drum machine window.
+  // Live broadcast covers an open TB-808 window; localStorage covers windows
+  // opened later (TB-808.html reads the key at startup).
+  const handleVxmLoaded = (tb808Json: string | null) => {
+    try {
+      if (tb808Json) localStorage.setItem('vxm.tb808', tb808Json);
+      else localStorage.removeItem('vxm.tb808');
+    } catch { /* storage unavailable */ }
+    if (tb808Json && bcRef.current) {
+      bcRef.current.postMessage({ type: 'vxm-import-tb808', json: tb808Json });
+    }
+  };
+
   return (
     <div className="h-full w-full flex flex-col select-none overflow-hidden bg-bg min-w-[800px] min-h-[600px]">
       {/* Top Half */}
@@ -222,7 +235,7 @@ function App() {
         />
       )}
       {viewMode === 'sample' && <SampleEditor selectedInstr={selectedInstr} selectedSample={selectedSample} moduleInfo={moduleInfo} />}
-      {viewMode === 'disk' && <DiskOp onModuleLoaded={handleModuleLoaded} />}
+      {viewMode === 'disk' && <DiskOp onModuleLoaded={handleModuleLoaded} onVxmLoaded={handleVxmLoaded} defaultSaveName={moduleInfo?.name} />}
       {viewMode === 'instr' && (
         <InstrumentEditor
           selectedInstr={selectedInstr}

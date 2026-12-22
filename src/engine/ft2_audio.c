@@ -306,6 +306,8 @@ static void voiceTrigger(int32_t ch, sample_t *s, int32_t position)
 
 	v->hasLooped = false; // for interpolators whose tap offset can be negative (quadratic/cubic/sinc)
 	v->samplingBackwards = false;
+	v->filtZ1 = 0.0f; // resonance filter state restarts per note
+	v->filtZ2 = 0.0f;
 	v->loopType = loopType;
 	v->sampleEnd = (loopType == LOOP_DISABLED) ? length : loopEnd;
 	v->loopStart = loopStart;
@@ -335,6 +337,65 @@ void resetRampVolumes(void)
 	}
 }
 
+/* Resonance envelope filter: per-voice RBJ biquad lowpass.
+** The instrument's resonance envelope value (0..64, ticked by the replayer in
+** updateVolPanAutoVib) controls BOTH the cutoff (log-mapped 40 Hz .. 0.45*fs)
+** and the resonance (Q 0.5 .. 6.0). When the instrument's resonance envelope
+** is disabled the filter is bypassed entirely (filtActive = false), so modules
+** without resonance envelopes render bit-identically to before.
+*/
+static void updateVoiceResFilter(channel_t *ch, voice_t *v)
+{
+	instr_t *ins = ch->instrPtr;
+	if (ins == NULL || (ins->resEnvFlags & ENV_ENABLED) == 0 || ins->resEnvLength < 1)
+	{
+		if (v->filtActive)
+		{
+			v->filtActive = false;
+			v->filtZ1 = 0.0f;
+			v->filtZ2 = 0.0f;
+		}
+		return;
+	}
+
+	int envVal = ch->resEnvValue >> 8; // 8.8 fixed-point value -> 0..64
+	if (envVal < 0) envVal = 0;
+	if (envVal > 64) envVal = 64;
+
+	const float fs = (float)audio.freq;
+	if (fs < 1000.0f)
+	{
+		v->filtActive = false;
+		return;
+	}
+
+	const float fPi = 3.14159265358979323846f;
+	const float t = (float)envVal / 64.0f;
+
+	// Cutoff: log sweep from 40 Hz to 0.45*fs
+	const float fcMin = 40.0f;
+	const float fcMax = fs * 0.45f;
+	const float fc = fcMin * powf(fcMax / fcMin, t);
+
+	// Resonance: Q from 0.5 (gentle) to 6.0 (squealing)
+	const float Q = 0.5f + t * 5.5f;
+
+	// RBJ lowpass coefficients, normalized by a0
+	const float w0 = 2.0f * fPi * fc / fs;
+	const float cosw0 = cosf(w0);
+	const float sinw0 = sinf(w0);
+	const float alpha = sinw0 / (2.0f * Q);
+	const float a0inv = 1.0f / (1.0f + alpha);
+	const float b0 = (1.0f - cosw0) * 0.5f;
+
+	v->filtK0 = b0 * a0inv;
+	v->filtK1 = (1.0f - cosw0) * a0inv;
+	v->filtK2 = b0 * a0inv;
+	v->filtKA1 = -2.0f * cosw0 * a0inv;
+	v->filtKA2 = (1.0f - alpha) * a0inv;
+	v->filtActive = true;
+}
+
 void updateVoices(void)
 {
 	channel_t *ch = channel;
@@ -342,6 +403,10 @@ void updateVoices(void)
 
 	for (int32_t i = 0; i < song.numChannels; i++, ch++, v++)
 	{
+		// Resonance envelope filter coefficients track the live envelope value
+		// every tick, even for channels with no other status flags set.
+		updateVoiceResFilter(ch, v);
+
 		const uint8_t status = ch->tmpStatus = ch->status; // (tmpStatus is used for audio/video sync queue)
 		if (status == 0)
 			continue;

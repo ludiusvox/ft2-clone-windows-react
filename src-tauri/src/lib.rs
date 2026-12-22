@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use midir::{MidiInput, MidiInputConnection};
 
+mod vxm;
+
 static HAS_AUDIO: AtomicBool = AtomicBool::new(false);
 static RENDER_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static LAST_AUDIO_TIME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -175,6 +177,8 @@ extern "C" {
     fn ft2_api_get_visible_channels() -> c_int;
     fn ft2_api_get_sample_map(inst_num: c_int, out_map: *mut u8, max_notes: c_int) -> c_int;
     fn ft2_api_set_sample_map(inst_num: c_int, in_map: *const u8, max_notes: c_int) -> c_int;
+    fn ft2_api_get_sample_raw(inst_num: c_int, smp_num: c_int, out_buf: *mut u8, max_bytes: c_int) -> c_int;
+    fn ft2_api_instr_exists(inst_num: c_int) -> c_int;
     fn ft2_api_set_note_sample(inst_num: c_int, note: c_int, smp_num: u8) -> c_int;
 
     // MIDI input layer (ft2_midi.c)
@@ -200,6 +204,8 @@ pub struct Ft2SampleInfo {
     pub fine_tune: i8,
     pub relative_note: i8,
     pub is_16bit: u8,
+    pub panning: u8, // added for VXM save/load (mirrors C ft2_sample_info_t)
+    pub flags: u8,   // raw sample flags byte, added for VXM save/load
 }
 
 #[repr(C)]
@@ -531,6 +537,10 @@ fn load_module_bytes(data: Vec<u8>) -> Result<ModuleInfo, String> {
 
 #[tauri::command]
 fn get_module_info() -> ModuleInfo {
+    fetch_module_info()
+}
+
+pub(crate) fn fetch_module_info() -> ModuleInfo {
     let mut name_buf = [0u8; 128];
     unsafe { ft2_api_get_module_name(name_buf.as_mut_ptr() as *mut c_char, name_buf.len()); }
     let name_str = std::ffi::CStr::from_bytes_until_nul(&name_buf)
@@ -1191,7 +1201,9 @@ pub fn run() {
             get_visible_channels,
             get_sample_map,
             set_sample_map,
-            set_note_sample
+            set_note_sample,
+            vxm::save_vxm,
+            vxm::load_vxm
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -1210,6 +1222,23 @@ mod tests {
     fn lock_engine() -> MutexGuard<'static, ()> {
         // Recover from poisoning so one failed test doesn't cascade.
         ENGINE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    // ft2_audio_render_float mixes into an internal buffer sized maxSamplesPerTick
+    // (~15001 samples at MAX_WAV_RENDER_FREQ=192000 / MIN_BPM=32): a single call
+    // with a larger numFrames writes out of bounds (heap corruption). Render in
+    // chunks that respect the engine's per-call contract. NOTE: numFrames is in
+    // FRAMES; each frame consumes 2 floats (stereo), so the float offset advances
+    // by 2*n per call.
+    fn render_chunked(buf: &mut [f32]) {
+        const CHUNK_FRAMES: usize = 2048;
+        let total_frames = buf.len() / 2;
+        let mut off_frames = 0;
+        while off_frames < total_frames {
+            let n = CHUNK_FRAMES.min(total_frames - off_frames);
+            unsafe { ft2_api_render_interleaved(buf.as_mut_ptr().add(off_frames * 2) as *mut f32, n as i32) };
+            off_frames += n;
+        }
     }
 
     #[test]
@@ -1344,5 +1373,171 @@ mod tests {
 
         let result = load_module_bytes(data);
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_vxm_roundtrip_deadlock() {
+        let _engine = lock_engine();
+        unsafe { ft2_api_init(48000); }
+        let bytes = std::fs::read("../deadlock.xm").expect("Failed to read deadlock.xm");
+        let res = unsafe { ft2_api_load_module(bytes.as_ptr(), bytes.len()) };
+        assert_eq!(res, 0);
+
+        let before = get_module_info();
+        assert!(!before.name.is_empty());
+
+        // Resonance envelope API round-trip on instrument 1 (envType 2).
+        let mut res_env = Ft2Envelope::default();
+        res_env.flags = 1; // ENV_ENABLED
+        res_env.num_points = 3;
+        res_env.points[0] = [0, 0];
+        res_env.points[1] = [50, 64];
+        res_env.points[2] = [100, 0];
+        assert_eq!(unsafe { ft2_api_set_envelope(1, 2, &res_env) }, 0);
+        let mut got_env = Ft2Envelope::default();
+        assert_eq!(unsafe { ft2_api_get_envelope(1, 2, &mut got_env) }, 0);
+        assert_eq!(got_env.flags, 1);
+        assert_eq!(got_env.num_points, 3);
+        assert_eq!(got_env.points[1], [50, 64]);
+
+        // Snapshot a few pattern cells + one sample's raw audio for comparison.
+        let mut sample_cells: Vec<(i32, i32, i32, Ft2PatternCell)> = Vec::new();
+        for (patt, row, ch) in [(0, 0, 0), (0, 5, 1), (1, 10, 2), (5, 3, 3)] {
+            let cell = get_pattern_cell(patt, row, ch);
+            sample_cells.push((patt, row, ch, cell));
+        }
+
+        let mut raw_probe: Option<(i32, i32, Vec<u8>)> = None;
+        'find_sample: for inst in 1..=128 {
+            for smp in 0..16 {
+                let len = unsafe { ft2_api_get_sample_length(inst, smp) };
+                if len > 0 {
+                    let max_bytes = (len as i64 * 2) as usize;
+                    let mut buf = vec![0u8; max_bytes];
+                    let got = unsafe { ft2_api_get_sample_raw(inst, smp, buf.as_mut_ptr(), max_bytes as i32) };
+                    assert!(got > 0);
+                    buf.truncate(got as usize);
+                    raw_probe = Some((inst, smp, buf));
+                    break 'find_sample;
+                }
+            }
+        }
+        assert!(raw_probe.is_some(), "deadlock.xm should contain at least one sample");
+
+        // Save with a TB-808 JSON blob, then load it back.
+        let tb808_json = r#"{"version":"TB808-1.0","bpm":125,"basicBanks":[],"fillBanks":[],"songTrack":[]}"#;
+        let out_path = std::env::temp_dir().join("vxm_roundtrip_test.vxm");
+        let out_str = out_path.to_string_lossy().to_string();
+        let summary = vxm::save_vxm(out_str.clone(), Some(tb808_json.to_string())).expect("save_vxm failed");
+        assert!(summary.patterns > 0);
+        assert!(summary.instruments > 0);
+        assert!(summary.samples > 0);
+        assert!(summary.tb808);
+        assert!(out_path.exists());
+
+        let loaded = vxm::load_vxm(out_str.clone()).expect("load_vxm failed");
+        assert!(loaded.tb808.is_some());
+        let after = loaded.info;
+
+        // Song-level state survived.
+        assert_eq!(after.name, before.name);
+        assert_eq!(after.song_length, before.song_length);
+        assert_eq!(after.num_channels, before.num_channels);
+        assert_eq!(after.orders, before.orders);
+
+        // Pattern cells survived.
+        for (patt, row, ch, cell) in &sample_cells {
+            let got = get_pattern_cell(*patt, *row, *ch);
+            assert_eq!(got.note, cell.note, "patt {} row {} ch {} note", patt, row, ch);
+            assert_eq!(got.instr, cell.instr, "patt {} row {} ch {} instr", patt, row, ch);
+            assert_eq!(got.vol, cell.vol, "patt {} row {} ch {} vol", patt, row, ch);
+            assert_eq!(got.efx, cell.efx, "patt {} row {} ch {} efx", patt, row, ch);
+            assert_eq!(got.efx_param, cell.efx_param, "patt {} row {} ch {} efx_param", patt, row, ch);
+        }
+
+        // Resonance envelope survived the VXM round-trip.
+        let mut got_env = Ft2Envelope::default();
+        assert_eq!(unsafe { ft2_api_get_envelope(1, 2, &mut got_env) }, 0);
+        assert_eq!(got_env.flags, 1);
+        assert_eq!(got_env.num_points, 3);
+        assert_eq!(got_env.points[1], [50, 64]);
+
+        // Sample audio survived byte-for-byte.
+        let (inst, smp, expected) = raw_probe.unwrap();
+        let max_bytes = expected.len();
+        let mut buf = vec![0u8; max_bytes + 16];
+        let got = unsafe { ft2_api_get_sample_raw(inst, smp, buf.as_mut_ptr(), (max_bytes + 16) as i32) };
+        assert_eq!(got as usize, expected.len(), "sample {} of instrument {} length", smp, inst);
+        assert_eq!(&buf[..got as usize], &expected[..]);
+
+        let _ = std::fs::remove_file(&out_path);
+    }
+
+    #[test]
+    fn test_resonance_filter_modulates_output() {
+        let _engine = lock_engine();
+        unsafe { ft2_api_init(48000); }
+        let bytes = std::fs::read("../deadlock.xm").expect("Failed to read deadlock.xm");
+        assert_eq!(unsafe { ft2_api_load_module(bytes.as_ptr(), bytes.len()) }, 0);
+
+        // Find an instrument whose note 49 maps to a non-empty sample.
+        let mut test_inst: i32 = 0;
+        'find: for inst in 1..=128i32 {
+            if unsafe { ft2_api_instr_exists(inst) } == 0 { continue; }
+            let mut map = [0u8; 96];
+            unsafe { ft2_api_get_sample_map(inst, map.as_mut_ptr(), 96) };
+            let smp = map[48] as i32; // note 49 -> LUT index 48
+            if smp >= 0 && smp < 16 && unsafe { ft2_api_get_sample_length(inst, smp) } > 0 {
+                test_inst = inst;
+                break 'find;
+            }
+        }
+        assert!(test_inst > 0, "deadlock.xm should map note 49 to a sample on some instrument");
+        eprintln!("[filter-test] using instrument {}", test_inst);
+
+        // Enable the resonance envelope (flat, value 16 -> cutoff ~190 Hz at 48k).
+        let mut env = Ft2Envelope::default();
+        env.flags = 1; // ENV_ENABLED
+        env.num_points = 2;
+        env.points[0] = [0, 16];
+        env.points[1] = [32000, 16];
+
+        // Baseline first: bypassed render (envelope disabled).
+        env.flags = 0;
+        assert_eq!(unsafe { ft2_api_set_envelope(test_inst, 2, &env) }, 0);
+        trigger_note(0, 49, test_inst as u8, 64);
+        let mut bypassed = vec![0.0f32; 24000 * 2];
+        render_chunked(&mut bypassed);
+        eprintln!("[filter-test] bypassed render done");
+
+        // Filtered render (envelope enabled).
+        env.flags = 1;
+        assert_eq!(unsafe { ft2_api_set_envelope(test_inst, 2, &env) }, 0);
+        eprintln!("[filter-test] envelope set");
+        trigger_note(0, 49, test_inst as u8, 64);
+        eprintln!("[filter-test] note triggered");
+        let mut filtered = vec![0.0f32; 24000 * 2];
+        render_chunked(&mut filtered);
+        eprintln!("[filter-test] filtered render done");
+
+        let energy = |buf: &[f32]| {
+            let mut sum = 0.0f64;
+            for &s in buf {
+                assert!(s.is_finite(), "non-finite sample in render");
+                sum += (s as f64) * (s as f64);
+            }
+            sum
+        };
+        let e_filt = energy(&filtered);
+        let e_bypass = energy(&bypassed);
+        assert!(e_bypass > 0.0, "bypassed render is silent");
+        assert!(e_filt > 0.0, "filtered render is silent");
+        assert!(
+            (e_filt - e_bypass).abs() > 0.01 * e_bypass,
+            "filter had no audible effect (filtered={:.6}, bypassed={:.6})",
+            e_filt, e_bypass
+        );
+
+        note_off(0);
     }
 }

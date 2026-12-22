@@ -79,8 +79,19 @@
 	fVolumeR += fVolumeRDelta;
 
 #define MIX_SAMPLE \
-	*fMixBufferL++ += fSample * fVolumeL; \
-	*fMixBufferR++ += fSample * fVolumeR;
+	if (v->filtActive) \
+	{ \
+		const float fFiltered = v->filtK0 * fSample + v->filtZ1; \
+		v->filtZ1 = v->filtK1 * fSample - v->filtKA1 * fFiltered + v->filtZ2; \
+		v->filtZ2 = v->filtK2 * fSample - v->filtKA2 * fFiltered; \
+		*fMixBufferL++ += fFiltered * fVolumeL; \
+		*fMixBufferR++ += fFiltered * fVolumeR; \
+	} \
+	else \
+	{ \
+		*fMixBufferL++ += fSample * fVolumeL; \
+		*fMixBufferR++ += fSample * fVolumeR; \
+	}
 
 
 /* ----------------------------------------------------------------------- */

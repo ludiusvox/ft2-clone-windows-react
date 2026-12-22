@@ -1,8 +1,8 @@
 fn main() {
-    println!("cargo:rerun-if-changed=../src/engine/ft2_api.c");
-    println!("cargo:rerun-if-changed=../src/engine/ft2_api.h");
-    println!("cargo:rerun-if-changed=../src/engine/ft2_midi.c");
-    println!("cargo:rerun-if-changed=../src/engine/ft2_midi.h");
+    // Watch the whole engine directory: any C/H change must recompile the engine
+    // (previously only ft2_api.* and ft2_midi.* were watched, so edits to
+    // ft2_audio.c / ft2_replayer.c / mixer headers were silently NOT rebuilt).
+    println!("cargo:rerun-if-changed=../src/engine");
 
     // Vendored SDL2 2.32.10 (x64) for Windows lives in ../sdl2/.
     // On Windows, link against it explicitly; on Linux the system SDL2 is used.
