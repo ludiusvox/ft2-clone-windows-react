@@ -427,6 +427,89 @@ pub fn set_enabled(effect_index: usize, enabled: bool) -> Result<(), String> {
 }
 
 // ---------------------------------------------------------------------------
+// Chain state capture / restore (VXM song files embed the VST positions)
+// ---------------------------------------------------------------------------
+
+/// Number of effects currently loaded in the master chain.
+pub fn chain_len() -> usize {
+    lock_chain().effects.len()
+}
+
+/// Capture the current chain for a VXM song file:
+/// `[{ path, enabled, params: [f32...] }, ...]` in chain order.
+pub fn capture_state() -> serde_json::Value {
+    let chain = lock_chain();
+    let arr: Vec<serde_json::Value> = chain
+        .effects
+        .iter()
+        .map(|e| {
+            let params: Vec<f32> = (0..e.num_params)
+                .filter_map(|i| unsafe {
+                    match (*e.effect).get_parameter {
+                        Some(gp) => Some(gp(e.effect, i as i32)),
+                        None => None,
+                    }
+                })
+                .collect();
+            serde_json::json!({ "path": e.path, "enabled": e.enabled, "params": params })
+        })
+        .collect();
+    serde_json::Value::Array(arr)
+}
+
+/// Restore the chain from a VXM `vst` state array, REPLACING the current chain:
+/// everything loaded is unloaded first, then each saved plugin is loaded by path
+/// (in order) with its enabled flag and parameter positions restored. Plugins
+/// that cannot be loaded (e.g. missing DLL) are skipped. Returns the paths of
+/// the plugins that loaded successfully.
+pub fn restore_state(v: &serde_json::Value) -> Result<Vec<String>, String> {
+    let arr = v.as_array().ok_or("VXM vst state is not a JSON array")?;
+
+    // Clear the current chain (back-to-front keeps remaining indices valid).
+    while chain_len() > 0 {
+        unload(chain_len() - 1)?;
+    }
+
+    let mut loaded: Vec<String> = Vec::new();
+    let mut skipped = 0usize;
+    for entry in arr {
+        let path = entry.get("path").and_then(|p| p.as_str()).unwrap_or("");
+        if path.is_empty() {
+            skipped += 1;
+            continue;
+        }
+        match load(path) {
+            Ok(info) => {
+                let idx = info.index; // fresh chain: indices are 0..n in load order
+                if let Some(enabled) = entry.get("enabled").and_then(|e| e.as_bool()) {
+                    let _ = set_enabled(idx, enabled);
+                }
+                if let Some(params) = entry.get("params").and_then(|p| p.as_array()) {
+                    for (i, val) in params.iter().enumerate() {
+                        if i >= info.num_params {
+                            break;
+                        }
+                        if let Some(f) = val.as_f64() {
+                            let _ = set_param(idx, i, f as f32);
+                        }
+                    }
+                }
+                loaded.push(info.path);
+            }
+            Err(e) => {
+                eprintln!("[vst2] VXM restore: skipping {}: {}", path, e);
+                skipped += 1;
+            }
+        }
+    }
+
+    if skipped > 0 {
+        eprintln!("[vst2] VXM restore: {} chain entr(y/ies) could not be loaded", skipped);
+    }
+    Ok(loaded)
+}
+
+// ---------------------------------------------------------------------------
 // Scanning
 // ---------------------------------------------------------------------------
 
@@ -587,6 +670,42 @@ mod tests {
         let pf = std::env::var("ProgramFiles").ok()?;
         let p = format!("{}\\Common Files\\VST2\\ValhallaPlate_x64.dll", pf);
         if std::path::Path::new(&p).exists() { Some(p) } else { None }
+    }
+
+    /// Capture -> restore roundtrip: VXM-embedded VST positions survive a
+    /// save/load cycle. Empty chain first, then a real plugin if installed.
+    #[test]
+    fn test_vst2_chain_capture_restore_roundtrip() {
+        set_audio_config(48000, 512);
+        while !list().is_empty() { unload(0).ok(); }
+
+        // Empty chain: capture is [], restore of [] loads nothing.
+        let empty = capture_state();
+        assert_eq!(empty.as_array().map(|a| a.len()), Some(0));
+        assert!(restore_state(&empty).expect("restore empty state").is_empty());
+        assert_eq!(chain_len(), 0);
+
+        if let Some(path) = valhalla_vst2() {
+            let info = load(&path).expect("load");
+            let n = info.num_params;
+            // Distinctive parameter positions: 0.10, 0.15, 0.20, ... (clamped 0..1)
+            for i in 0..n {
+                set_param(0, i, (0.10 + (i as f32) * 0.05).clamp(0.0, 1.0)).ok();
+            }
+            let state = capture_state();
+            while !list().is_empty() { unload(0).ok(); }
+            assert_eq!(chain_len(), 0);
+
+            let loaded = restore_state(&state).expect("restore captured state");
+            assert_eq!(loaded.len(), 1);
+            assert_eq!(chain_len(), 1);
+            for i in 0..n {
+                let want = (0.10 + (i as f32) * 0.05).clamp(0.0, 1.0);
+                let got = get_param(0, i).unwrap_or(f32::NAN);
+                assert!((got - want).abs() < 1e-4, "param {} restored {} != {}", i, got, want);
+            }
+            while !list().is_empty() { unload(0).ok(); }
+        }
     }
 
     /// Diagnostic: does opening the plugin editor (effEditOpen) trigger the

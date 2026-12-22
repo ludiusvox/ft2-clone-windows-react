@@ -161,9 +161,33 @@ The **FX** button in the top dashboard opens the VST2 host: user-supplied **VST 
 * **Scan** finds installed VST2 plugins in the standard Windows locations (`Common Files\VST2`, `Steinberg\VSTPlugins`, `VSTPlugins`). 32-bit DLLs are flagged as incompatible with the 64-bit host.
 * Loaded effects appear in the chain with their input/output counts and **live parameter sliders**; each effect can be bypassed individually.
 * The loaded chain is remembered across restarts (paths are persisted locally) and auto-loaded at startup.
+* **Saved with the song**: the `.vxm` project file embeds the whole chain — plugin paths, bypass states and every parameter position — and restores it automatically when the project loads.
 * Works with any VST2 plugin — e.g. Valhalla reverbs, delays, and other third-party effects.
 
 > **Valhalla licensing note:** Valhalla VST2 plugins output a dry passthrough signal until they are authorized with your personal `.vkeyfile` license. Authorization happens through the plugin's own dialog the first time it runs in a host (browse to the keyfile). License files are personal material and are deliberately **not** committed to this repository — keep your `.vkeyfile` out of any public repo.
+
+---
+
+## 🥁 TB-808 Rhythm Composer
+
+A standalone TR-808 emulation (WebAudio) running in its own window — toggle **TB-808** in the top dashboard to open/close it. It follows the main tracker's BPM and transport automatically.
+
+* **Two sound engines**: synthesized analog 808 voices, or an open-source sample bank (Dirt Samples) — switch in the top bar.
+* **12 channel strips**: ACcent, BassDrum, SnareDrum, Low/Mid/Hi Toms (each with a conga toggle), RimShot (with CLaves toggle), handClaP (with MAracas toggle), CowBell, CYmbal, OpenHihat, CLsd Hihat — each strip has LEVEL plus voice-specific controls (TONE / TUNING, DECAY, SNAPPY).
+* **Sequencer deck**: 16 step pads, BASIC VARIATION switch (A / AB / B), I/F-VARIATION switch (A / B), PRE-SCALE (1 = 8th triplet, 2 = 16th triplet, 3 = 16th note, 4 = 32nd note) with notation graphics, AUTO FILL IN (measures), INTRO SET / FILL IN TRIGGER, TAP tempo, START/STOP, and STEP NO / 1st PART / 2nd PART LEDs.
+* **PATTERN WRITE modes**: 1st / 2nd / MAN / PLAY / COMP / CLR knob; the PATTERN CLEAR button clears on click, or drag it onto a step button to set the pattern length.
+* **Top bar utilities**: Reset, engine switch, **REC** (records the TB-808 master output to a 16-bit stereo WAV), **MIX** (live per-channel level meters), three presets (Electro, Boom Bap, Classic House), Export Pattern JSON, and a live status readout (BPM, bank, mode, instrument, scale).
+* **Project files**: the TB-808 state is embedded in `.vxm` song files — saving a project grabs the drum patterns (when the window is open) and loading restores them.
+
+## 💾 VXM Project Format
+
+The `.vxm` file is a JSON project container (schema v1) holding the complete session:
+
+* **Song**: module name, BPM, speed, channels, global volume, order list, every pattern (note/instr/vol/effect cells) and every instrument — including the volume, panning and **resonance** envelopes — plus all sample audio (base64).
+* **TB-808**: the drum machine's full state (patterns, banks, tempo, engine parameters) when its window is open.
+* **VST FX chain**: every loaded VST2 plugin with its path, bypass state and **all parameter positions**, restored automatically on load (and kept in sync with the startup auto-load list).
+
+Save from the Disk view (**Save VXM** button); `.vxm` files are detected case-insensitively — double-click or use Load Module to open one.
 
 ---
 

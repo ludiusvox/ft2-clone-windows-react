@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import logoUrl from '../../../../ai_studio_code.svg';
 
-const TABS = ['Information', 'Keyboard', 'Effects', 'Mouse'];
+const TABS = ['Information', 'Keyboard', 'Effects', 'Mouse', 'TB-808'];
 
 export function Help() {
   const [activeTab, setActiveTab] = useState(0);
@@ -39,6 +39,7 @@ export function Help() {
           {activeTab === 1 && <KeyboardTab />}
           {activeTab === 2 && <EffectsTab />}
           {activeTab === 3 && <MouseTab />}
+          {activeTab === 4 && <TB808Tab />}
         </div>
       </div>
     </div>
@@ -66,7 +67,8 @@ function InformationTab() {
       <h3 className="text-lg font-bold text-vol mb-1">Support</h3>
       <p className="text-textDim leading-relaxed">
         Module formats supported: XM, MOD. <br/>
-        Sample formats: WAV, IFF, RAW.
+        Sample formats: WAV, IFF, RAW. <br/>
+        Project files: .vxm saves the whole session — song, TB-808 drum patterns and the VST FX chain (plugins + parameter positions).
       </p>
     </>
   );
@@ -212,6 +214,58 @@ function MouseTab() {
             <li><strong className="text-accent">Shape presets:</strong> Square (square wave), Zigzag Down and Zigzag Up (staircase ramps) apply the shape to the selected envelope and turn it on</li>
             <li><strong className="text-accent">Graph click:</strong> adds a point at the clicked position (up to 12 points); Add/Del manage points</li>
             <li><strong className="text-accent">On checkbox:</strong> enables/disables the envelope; Sustain and Env.loop set sustain point and loop range</li>
+          </ul>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function TB808Tab() {
+  return (
+    <>
+      <h2 className="text-xl font-bold text-accent mb-4">TB-808 Rhythm Composer</h2>
+      <div className="flex flex-col gap-4">
+        <div className="bg-bg border border-border/50 p-3 rounded">
+          <h3 className="text-white font-bold mb-2">Overview</h3>
+          <ul className="list-disc list-inside text-textDim flex flex-col gap-1">
+            <li>A standalone TR-808 emulator in its own window — toggle <strong className="text-accent">TB-808</strong> in the top dashboard</li>
+            <li>Follows the main tracker's BPM and transport automatically</li>
+            <li>Two sound engines: synthesized analog 808 voices, or an open-source sample bank (Dirt Samples)</li>
+          </ul>
+        </div>
+
+        <div className="bg-bg border border-border/50 p-3 rounded">
+          <h3 className="text-white font-bold mb-2">Top Bar</h3>
+          <ul className="list-disc list-inside text-textDim flex flex-col gap-1">
+            <li><strong className="text-accent">Reset:</strong> stops playback, reloads the factory presets and resets to bank 1</li>
+            <li><strong className="text-accent">Engine:</strong> switch between the WebAudio analog synth and the sample bank</li>
+            <li><strong className="text-accent">REC:</strong> record the TB-808 master output to a 16-bit stereo WAV file</li>
+            <li><strong className="text-accent">MIX:</strong> show live per-channel level meters</li>
+            <li><strong className="text-accent">Presets:</strong> Electro / Boom Bap / Classic House</li>
+            <li><strong className="text-accent">Export Pattern JSON:</strong> copy the current pattern &amp; engine state to the clipboard</li>
+          </ul>
+        </div>
+
+        <div className="bg-bg border border-border/50 p-3 rounded">
+          <h3 className="text-white font-bold mb-2">Faceplate &amp; Sequencer</h3>
+          <ul className="list-disc list-inside text-textDim flex flex-col gap-1">
+            <li><strong className="text-accent">PATTERN WRITE:</strong> 1st / 2nd / MAN / PLAY / COMP / CLR modes</li>
+            <li><strong className="text-accent">INSTRUMENT-SELECT:</strong> choose the rhythm track (AC, BD, SD, LT, MT, HT, RS, CP, CB, CY, OH, CH)</li>
+            <li><strong className="text-accent">PATTERN CLEAR:</strong> click to clear; drag onto a step button to set the pattern length</li>
+            <li><strong className="text-accent">TEMPO / AUTO FILL IN / FINE:</strong> tempo, fill-in measure count, fine tempo trim</li>
+            <li><strong className="text-accent">16 step pads + BASIC VARIATION (A / AB / B):</strong> program the basic rhythm patterns</li>
+            <li><strong className="text-accent">I/F-VARIATION (A / B):</strong> intro / fill-in variation; INTRO SET / FILL IN TRIGGER and TAP</li>
+            <li><strong className="text-accent">PRE-SCALE:</strong> 1 = 8th triplet, 2 = 16th triplet, 3 = 16th note, 4 = 32nd note</li>
+            <li><strong className="text-accent">Channel strips:</strong> LEVEL plus voice-specific controls (TONE / TUNING, DECAY, SNAPPY) and conga/clave/maracas toggles</li>
+          </ul>
+        </div>
+
+        <div className="bg-bg border border-border/50 p-3 rounded">
+          <h3 className="text-white font-bold mb-2">Project Files (.vxm)</h3>
+          <ul className="list-disc list-inside text-textDim flex flex-col gap-1">
+            <li><strong className="text-accent">Save VXM:</strong> embeds the song, the TB-808 patterns (when its window is open) and the VST FX chain</li>
+            <li><strong className="text-accent">Load:</strong> restores the song, drum patterns and VST parameter positions together</li>
           </ul>
         </div>
       </div>

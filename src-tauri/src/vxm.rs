@@ -184,6 +184,9 @@ pub struct VxmFile {
     pub module: VxmModule,
     #[serde(default)]
     pub tb808: Option<serde_json::Value>,
+    /// VST2 master chain state: [{path, enabled, params:[f32]}] (optional, v1 addition).
+    #[serde(default)]
+    pub vst: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -250,6 +253,8 @@ pub struct VxmSaveSummary {
     pub samples: usize,
     pub bytes: u64,
     pub tb808: bool,
+    /// Number of VST2 chain positions embedded in the file.
+    pub vst: usize,
 }
 
 #[derive(Serialize)]
@@ -259,6 +264,8 @@ pub struct VxmLoadSummary {
     pub patterns: usize,
     pub instruments: usize,
     pub samples: usize,
+    /// Paths of VST2 plugins restored from the file (None = file carried no VST state).
+    pub vst: Option<Vec<String>>,
 }
 
 // ---------------------------------------------------------------------------
@@ -395,6 +402,9 @@ pub fn save_vxm(path: String, tb808_json: Option<String>) -> Result<VxmSaveSumma
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
         .filter(|v| !v.is_null());
 
+    // --- VST2 master chain: plugin paths + enabled + parameter positions ---
+    let vst = crate::vst2::capture_state();
+
     let vxm = VxmFile {
         format: "VXM".to_string(),
         version: 1,
@@ -413,6 +423,7 @@ pub fn save_vxm(path: String, tb808_json: Option<String>) -> Result<VxmSaveSumma
             instruments,
         },
         tb808,
+        vst: Some(vst),
     };
 
     let text = serde_json::to_string_pretty(&vxm).map_err(|e| format!("VXM serialize failed: {}", e))?;
@@ -424,6 +435,7 @@ pub fn save_vxm(path: String, tb808_json: Option<String>) -> Result<VxmSaveSumma
         samples: sample_count,
         bytes: text.len() as u64,
         tb808: vxm.tb808.is_some(),
+        vst: vxm.vst.as_ref().and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0),
     })
 }
 
@@ -563,6 +575,14 @@ pub fn load_vxm(path: String) -> Result<VxmLoadSummary, String> {
     }
 
     let tb808 = vxm.tb808.map(|v| v.to_string());
+
+    // Restore the VST2 master chain embedded with the project, if present.
+    // A malformed/absent field leaves the current chain untouched.
+    let vst_restored = match vxm.vst {
+        Some(ref v) => crate::vst2::restore_state(v).ok(),
+        None => None,
+    };
+
     let info = crate::fetch_module_info();
 
     Ok(VxmLoadSummary {
@@ -571,6 +591,7 @@ pub fn load_vxm(path: String) -> Result<VxmLoadSummary, String> {
         patterns: patterns_ok,
         instruments: instruments_ok,
         samples: samples_ok,
+        vst: vst_restored,
     })
 }
 

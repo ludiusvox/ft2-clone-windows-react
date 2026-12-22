@@ -45,6 +45,7 @@ interface VxmSaveSummary {
   samples: number;
   bytes: number;
   tb808: boolean;
+  vst: number;
 }
 
 interface VxmLoadSummary {
@@ -53,6 +54,7 @@ interface VxmLoadSummary {
   patterns: number;
   instruments: number;
   samples: number;
+  vst: string[] | null;
 }
 
 const isVxmName = (name: string) => name.toLowerCase().endsWith('.vxm');
@@ -149,10 +151,16 @@ export function DiskOp({ onModuleLoaded, onVxmLoaded, defaultSaveName }: Props) 
     try {
       setStatusMsg(`Loading VXM: ${target.name}...`);
       const summary = await invoke<VxmLoadSummary>('load_vxm', { path: target.path });
+      // The song file owns the VST FX chain: sync the startup auto-load list
+      // (only when the file actually carried VST state — legacy files don't).
+      if (Array.isArray(summary.vst)) {
+        try { localStorage.setItem('vst.chain', JSON.stringify(summary.vst)); } catch { /* storage unavailable */ }
+      }
       setStatusMsg(
         `Loaded VXM: ${summary.info.name || target.name} — ${summary.patterns} patterns, ` +
         `${summary.instruments} instruments, ${summary.samples} samples` +
-        (summary.tb808 ? ' + TB-808 JSON' : '')
+        (summary.tb808 ? ' + TB-808 JSON' : '') +
+        (Array.isArray(summary.vst) ? ` + ${summary.vst.length} VST effect${summary.vst.length === 1 ? '' : 's'}` : '')
       );
       if (onModuleLoaded) onModuleLoaded(summary.info);
       if (onVxmLoaded) onVxmLoaded(summary.tb808 ?? null);
@@ -179,7 +187,8 @@ export function DiskOp({ onModuleLoaded, onVxmLoaded, defaultSaveName }: Props) 
       setStatusMsg(
         `Saved VXM: ${summary.patterns} patterns, ${summary.instruments} instruments, ` +
         `${summary.samples} samples (${(summary.bytes / 1024).toFixed(1)} KB)` +
-        (summary.tb808 ? ' + TB-808 JSON' : '')
+        (summary.tb808 ? ' + TB-808 JSON' : '') +
+        (summary.vst > 0 ? ` + ${summary.vst} VST position${summary.vst === 1 ? '' : 's'}` : '')
       );
       setModal(null);
       setModalInput('');
@@ -338,7 +347,7 @@ export function DiskOp({ onModuleLoaded, onVxmLoaded, defaultSaveName }: Props) 
           <button
             className="modern-btn !py-1 !px-3 flex items-center gap-1 text-purple-300 font-bold"
             onClick={openSaveVxmModal}
-            title="Save project as VXM (module + TB-808 patterns)"
+            title="Save project as VXM (module + TB-808 patterns + VST FX chain)"
           >
             <Save size={14} /> Save VXM
           </button>
@@ -559,7 +568,8 @@ export function DiskOp({ onModuleLoaded, onVxmLoaded, defaultSaveName }: Props) 
             <div className="text-textDim text-xs">
               Saves the complete project (song, patterns, instruments, envelopes incl. resonance,
               samples) to <span className="text-text">{currentPath}</span>. If the TB-808 window is
-              open, its current patterns are embedded too.
+              open, its current patterns are embedded too, and the VST FX chain (plugins + parameter
+              positions) is saved with the song and restored when it loads.
             </div>
             <input
               type="text"
