@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vox Tracker on FT2 — Fasttracker II clone for Windows</title>
+<meta name="description" content="A modern reimagining of the classic 1996 DOS music tracker FastTracker II: bit-exact C replayer engine, React + Tauri interface, sheet music view, resonance filter, VST2 FX chain, TB-808 drum machine.">
+<link rel="icon" href="ai_studio_code.svg" type="image/svg+xml">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --border: #30363d;
+    --card: #161b22; --accent: #4493f8; --btn: #238636; --btn-hover: #2ea043;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+    font-size: 16px; line-height: 1.5; word-wrap: break-word;
+  }
+  .hero {
+    text-align: center; padding: 48px 20px 8px;
+    background: radial-gradient(1200px 400px at 50% -100px, rgba(56,139,253,0.15), transparent 70%);
+  }
+  .hero img { width: min(720px, 92vw); height: auto; }
+  .hero h1 { margin: 18px 0 6px; font-size: 2em; border: none; }
+  .hero p.tagline { color: var(--muted); max-width: 720px; margin: 0 auto 22px; }
+  .dl-row { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin-bottom: 10px; }
+  a.btn {
+    display: inline-block; padding: 10px 22px; border-radius: 6px; font-weight: 600;
+    text-decoration: none; border: 1px solid var(--border);
+  }
+  a.btn.primary { background: var(--btn); border-color: rgba(240,246,252,0.1); color: #fff; }
+  a.btn.primary:hover { background: var(--btn-hover); }
+  a.btn.secondary { background: var(--card); color: var(--fg); }
+  a.btn.secondary:hover { border-color: #8b949e; }
+  .req { color: var(--muted); font-size: 0.85em; margin-top: 8px; }
+  main.markdown-body { max-width: 900px; margin: 0 auto; padding: 24px 20px 80px; }
+  /* GitHub-markdown-style rendering */
+  .markdown-body h1, .markdown-body h2 { padding-bottom: .3em; border-bottom: 1px solid var(--border); margin-top: 24px; margin-bottom: 16px; }
+  .markdown-body h1 { font-size: 2em; } .markdown-body h2 { font-size: 1.5em; } .markdown-body h3 { font-size: 1.25em; }
+  .markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body h4 { font-weight: 600; }
+  .markdown-body a { color: var(--accent); text-decoration: none; }
+  .markdown-body a:hover { text-decoration: underline; }
+  .markdown-body p > code, .markdown-body li > code, .markdown-body td > code {
+    background: rgba(110,118,129,0.4); padding: .2em .4em; border-radius: 6px; font-size: 85%;
+    font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  }
+  .markdown-body pre { background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 16px; overflow-x: auto; }
+  .markdown-body pre code { background: none; padding: 0; font-size: 85%; }
+  .markdown-body table { border-collapse: collapse; max-width: 100%; }
+  .markdown-body table th, .markdown-body table td { border: 1px solid var(--border); padding: 6px 13px; }
+  .markdown-body table th { background: var(--card); font-weight: 600; }
+  .markdown-body table tr:nth-child(2n) { background: rgba(22,27,34,0.5); }
+  .markdown-body blockquote { border-left: 4px solid var(--border); color: var(--muted); margin: 0 0 16px; padding: 0 1em; }
+  .markdown-body hr { border: none; border-top: 2px solid var(--border); margin: 24px 0; }
+  .markdown-body img { max-width: 100%; }
+  footer { text-align: center; color: var(--muted); font-size: .85em; padding: 0 20px 40px; }
+  footer a { color: var(--accent); }
+</style>
+</head>
+<body>
+<header class="hero">
+  <p align="center"><img src="ai_studio_code.svg" alt="Vox Tracker based on FT2"></p>
+  <h1>Vox Tracker based on FT2</h1>
+  <p class="tagline">A modern reimagining of the classic 1996 DOS music tracker <strong>FastTracker II</strong> — bit-exact C replayer engine with a fast React &amp; Tauri v2 interface.</p>
+  <div class="dl-row">
+    <a id="dl-setup" class="btn primary" href="https://github.com/ludiusvox/ft2-clone-windows-react/releases/latest/download/VoxTrackerOnFT2-Setup-0.1.0.exe">&#x2B07; Download for Windows <span id="dl-ver"></span></a>
+    <a class="btn secondary" href="https://github.com/ludiusvox/ft2-clone-windows-react/releases">All releases</a>
+    <a class="btn secondary" href="https://github.com/ludiusvox/ft2-clone-windows-react">Source on GitHub</a>
+  </div>
+  <p class="req">Windows 10/11 &middot; x64 &middot; installer bundles the app + SDL2 runtime DLL &middot; WebView2 runtime required (preinstalled on Windows 11)</p>
+</header>
+<main class="markdown-body">
+<p align="center">
+  <img src="./ai_studio_code.svg" alt="Vox Tracker based on FT2" width="800" />
+</p><h1>Vox Tracker based on FT2</h1>
+<p>A modern reimagining of the classic 1996 DOS music tracker <strong>FastTracker II</strong>, combining a bit-exact C replayer engine with a fast, modern React &amp; Tauri v2 interface.</p>
+<h2>⬇️ Download (Windows)</h2>
+<ul>
+<li><strong>Installer</strong>: grab the latest <code>VoxTrackerOnFT2-Setup-*.exe</code> from <a href="https://github.com/ludiusvox/ft2-clone-windows-react/releases/latest">GitHub Releases</a> — installs the app together with its SDL2 runtime DLL (per-user, no admin required), with Start-menu/Desktop shortcuts and an option to launch immediately.</li>
+<li><strong>Website</strong>: <a href="https://ludiusvox.github.io/ft2-clone-windows-react/">https://ludiusvox.github.io/ft2-clone-windows-react/</a></li>
+<li><strong>Requirements</strong>: Windows 10/11 x64 · WebView2 runtime (preinstalled on Windows 11 / Edge).</li>
+</ul>
+<hr>
+<h2>👥 Authors &amp; Credits</h2>
+<ul>
+<li><strong>Original FastTracker II Authors (1996 DOS Release)</strong><ul>
+<li><strong>Triton</strong> — Fredrik &quot;Mr. H&quot; Huss &amp; Magnus &quot;Vogue&quot; Högdahl</li>
+</ul>
+</li>
+<li><strong>C Engine Port &amp; Replayer</strong><ul>
+<li><strong>Olav &quot;8bitbubsy&quot; Sørensen</strong> (Bit-exact C/SDL2 clone &amp; replayer engine)</li>
+</ul>
+</li>
+<li><strong>Frontend Engineering</strong><ul>
+<li><strong>Aaron Linder (LudiusVox)</strong> — <a href="mailto:aaronlinder@swift-tree.net">aaronlinder@swift-tree.net</a> | <a href="https://swift-tree.dev">swift-tree.dev</a></li>
+</ul>
+</li>
+</ul>
+<hr>
+<h2>🏗️ Architecture &amp; Features</h2>
+<p>This tracker uses a hybrid architecture to guarantee 100% bit-exact audio reproduction while providing a flexible, high-performance UI:</p>
+<ul>
+<li><strong>Frontend</strong>: React, Tailwind CSS, Lucide Icons, Vite</li>
+<li><strong>Backend</strong>: Rust (Tauri v2)</li>
+<li><strong>Audio Engine</strong>: C (<code>8bitbubsy</code> FT2 replayer engine compiled via <code>cc</code> crate in Rust)</li>
+<li><strong>Module Support</strong>: XM, MOD</li>
+<li><strong>Sample Support</strong>: WAV, IFF, RAW</li>
+<li><strong>Song Structure</strong>: Up to 32 channels per pattern, arranged via Order List. Each cell consists of:
+<code>Note</code> - <code>Instr</code> - <code>Vol</code> - <code>FX</code></li>
+<li><strong>Sheet Music View</strong>: pattern cells rendered as standard notation (treble/bass clef), editable by clicking staves</li>
+<li><strong>Resonance Filter</strong>: per-instrument resonance envelope driving a per-voice biquad lowpass (cutoff + Q)</li>
+<li><strong>VST2 FX Chain</strong>: host user VST2 plugins as master post-processing effects (e.g. Valhalla reverbs)</li>
+</ul>
+<hr>
+<h2>⌨️ Keyboard Shortcuts &amp; Hotkeys</h2>
+<h3>Transport &amp; Editing</h3>
+<ul>
+<li><strong>Space</strong>: Toggle Edit mode / Stop playing</li>
+<li><strong>Right Ctrl</strong>: Play Song</li>
+<li><strong>Right Alt</strong> (or <strong>AltGr</strong>): Play Pattern</li>
+<li><strong>Right Shift</strong>: Record Pattern</li>
+<li><strong>F9</strong>: Play pattern from beginning</li>
+<li><strong>F10</strong>: Play pattern from current row</li>
+<li><strong>F11</strong>: Play pattern from current row (keep loop)</li>
+<li><strong>F12</strong>: Stop playback</li>
+<li><strong>Alt + Enter / F11</strong>: Toggle Fullscreen</li>
+</ul>
+<h3>Navigation</h3>
+<ul>
+<li><strong>Up / Down</strong>: Move cursor one row</li>
+<li><strong>Left / Right</strong>: Move cursor between columns (Note/Inst/Vol/FX)</li>
+<li><strong>Page Up / Page Down</strong>: Jump 16 rows up/down</li>
+<li><strong>Home / End</strong>: Jump to top/bottom of pattern</li>
+<li><strong>Tab</strong>: Next Channel</li>
+<li><strong>Shift + Tab</strong>: Previous Channel</li>
+</ul>
+<h3>Editing &amp; Clipboard</h3>
+<ul>
+<li><strong>Ctrl + C</strong>: Copy</li>
+<li><strong>Ctrl + X</strong>: Cut</li>
+<li><strong>Ctrl + V</strong>: Paste</li>
+<li><strong>Backspace</strong>: Delete previous note</li>
+<li><strong>Delete</strong>: Delete current note/data</li>
+<li><strong>Insert</strong>: Insert row / push notes down</li>
+<li><strong>Caps Lock / ~</strong>: Key Off (<code>===</code>)</li>
+</ul>
+<h3>Track &amp; Global Operations</h3>
+<ul>
+<li><strong>Shift + F1</strong>: Track transpose all instruments down</li>
+<li><strong>Shift + F2</strong>: Track transpose all instruments up</li>
+<li><strong>Shift + F3</strong>: Cut Track</li>
+<li><strong>Shift + F4</strong>: Copy Track</li>
+<li><strong>Shift + F5</strong>: Paste Track</li>
+<li><strong>Shift + F7</strong>: Track transpose current instrument down</li>
+<li><strong>Shift + F8</strong>: Track transpose current instrument up</li>
+<li>**Numpad / ***: Octave Up/Down</li>
+<li><strong>Numpad + -</strong>: Instrument Up/Down</li>
+</ul>
+<h3>Note Input (MIDI Controller)</h3>
+<p>Notes are entered with a hardware MIDI controller — the computer keyboard is not used for note entry:</p>
+<ul>
+<li>Select up to 3 MIDI input devices in <strong>Config → MIDI input</strong>; each selected device reserves its own channel range (per-device polyphony).</li>
+<li>Note mapping follows FT2 convention: FT2 note = MIDI note − 11 (middle C, MIDI 60 → C-4). Velocity sets volume; sustain pedal (CC64) holds notes.</li>
+<li><strong>Right Shift</strong> toggles MIDI recording — played notes are written into the pattern at the current position.</li>
+<li>Notes can also be entered by clicking staves in the <strong>Sheet Music</strong> view.</li>
+</ul>
+<hr>
+<h2>🎛️ Effect Commands Reference</h2>
+<table>
+<thead>
+<tr>
+<th align="left">Command</th>
+<th align="left">Name</th>
+<th align="left">Description</th>
+</tr>
+</thead>
+<tbody><tr>
+<td align="left"><strong>0xy</strong></td>
+<td align="left">Arpeggio</td>
+<td align="left">Rapidly cycles between base note, base+x, and base+y semitones.</td>
+</tr>
+<tr>
+<td align="left"><strong>1xx</strong></td>
+<td align="left">Portamento Up</td>
+<td align="left">Slides pitch up by <code>xx</code>.</td>
+</tr>
+<tr>
+<td align="left"><strong>2xx</strong></td>
+<td align="left">Portamento Down</td>
+<td align="left">Slides pitch down by <code>xx</code>.</td>
+</tr>
+<tr>
+<td align="left"><strong>3xx</strong></td>
+<td align="left">Tone Portamento</td>
+<td align="left">Slides pitch towards target note at speed <code>xx</code>.</td>
+</tr>
+<tr>
+<td align="left"><strong>4xy</strong></td>
+<td align="left">Vibrato</td>
+<td align="left">Oscillates pitch. <code>x</code> = speed, <code>y</code> = depth.</td>
+</tr>
+<tr>
+<td align="left"><strong>5xy</strong></td>
+<td align="left">Tone Porta + Vol Slide</td>
+<td align="left">Continues Tone Portamento (<code>3xx</code>) while sliding volume by <code>xy</code>.</td>
+</tr>
+<tr>
+<td align="left"><strong>6xy</strong></td>
+<td align="left">Vibrato + Vol Slide</td>
+<td align="left">Continues Vibrato (<code>4xy</code>) while sliding volume by <code>xy</code>.</td>
+</tr>
+<tr>
+<td align="left"><strong>7xy</strong></td>
+<td align="left">Tremolo</td>
+<td align="left">Oscillates volume. <code>x</code> = speed, <code>y</code> = depth.</td>
+</tr>
+<tr>
+<td align="left"><strong>8xx</strong></td>
+<td align="left">Set Panning</td>
+<td align="left">Sets channel panning (<code>00</code>=Left, <code>80</code>=Center, <code>FF</code>=Right).</td>
+</tr>
+<tr>
+<td align="left"><strong>9xx</strong></td>
+<td align="left">Sample Offset</td>
+<td align="left">Starts sample playback at offset <code>xx * 256</code>.</td>
+</tr>
+<tr>
+<td align="left"><strong>Axy</strong></td>
+<td align="left">Volume Slide</td>
+<td align="left">Slides volume up by <code>x</code> or down by <code>y</code>.</td>
+</tr>
+<tr>
+<td align="left"><strong>Bxx</strong></td>
+<td align="left">Position Jump</td>
+<td align="left">Jumps to order index <code>xx</code>.</td>
+</tr>
+<tr>
+<td align="left"><strong>Cxx</strong></td>
+<td align="left">Set Volume</td>
+<td align="left">Sets channel volume from <code>00</code> to <code>40</code> (64 dec).</td>
+</tr>
+<tr>
+<td align="left"><strong>Dxx</strong></td>
+<td align="left">Pattern Break</td>
+<td align="left">Jumps to row <code>xx</code> of next pattern.</td>
+</tr>
+<tr>
+<td align="left"><strong>Exx</strong></td>
+<td align="left">Extended Commands</td>
+<td align="left">Fine control commands (<code>E1</code>, <code>E2</code>, <code>ED</code>, etc).</td>
+</tr>
+<tr>
+<td align="left"><strong>Fxx</strong></td>
+<td align="left">Set Speed/Tempo</td>
+<td align="left"><code>xx &lt; 32</code>: Sets ticks/row (Speed). <code>xx &gt;= 32</code>: Sets BPM (Tempo).</td>
+</tr>
+<tr>
+<td align="left"><strong>Gxx</strong></td>
+<td align="left">Set Global Volume</td>
+<td align="left">Sets global volume from <code>00</code> to <code>40</code>.</td>
+</tr>
+<tr>
+<td align="left"><strong>Hxy</strong></td>
+<td align="left">Global Vol Slide</td>
+<td align="left">Slides global volume up by <code>x</code> or down by <code>y</code>.</td>
+</tr>
+<tr>
+<td align="left"><strong>Kxx</strong></td>
+<td align="left">Key Off</td>
+<td align="left">Triggers Key Off on tick <code>xx</code>.</td>
+</tr>
+<tr>
+<td align="left"><strong>Lxx</strong></td>
+<td align="left">Set Envelope Pos</td>
+<td align="left">Sets volume/panning envelope tick position to <code>xx</code>.</td>
+</tr>
+<tr>
+<td align="left"><strong>Pxy</strong></td>
+<td align="left">Panning Slide</td>
+<td align="left">Slides panning right by <code>x</code> or left by <code>y</code>.</td>
+</tr>
+<tr>
+<td align="left"><strong>Rxy</strong></td>
+<td align="left">Multi Retrig</td>
+<td align="left">Retriggers note every <code>y</code> ticks with volume modifier <code>x</code>.</td>
+</tr>
+<tr>
+<td align="left"><strong>X1x</strong></td>
+<td align="left">Extra Fine Porta Up</td>
+<td align="left">Slides pitch up extremely fine by <code>x</code>.</td>
+</tr>
+<tr>
+<td align="left"><strong>X2x</strong></td>
+<td align="left">Extra Fine Porta Down</td>
+<td align="left">Slides pitch down extremely fine by <code>x</code>.</td>
+</tr>
+</tbody></table>
+<hr>
+<h2>🖱️ Mouse Controls</h2>
+<ul>
+<li><strong>Pattern Grid</strong>:<ul>
+<li><strong>Left Click</strong>: Position cursor</li>
+<li><strong>Left Drag</strong>: Select pattern area</li>
+<li><strong>Right Click</strong>: Open context menu (Cut / Copy / Paste)</li>
+<li><strong>Scroll Wheel</strong>: Vertical pattern scrolling</li>
+</ul>
+</li>
+<li><strong>Dashboard Values (BPM, Speed, etc)</strong>:<ul>
+<li><strong>Left Click</strong>: Edit value directly</li>
+<li><strong>Scroll Wheel / Right Click</strong>: Increment / Decrement value</li>
+</ul>
+</li>
+<li><strong>Instruments &amp; Samples</strong>:<ul>
+<li><strong>Left Click</strong>: Select instrument / sample</li>
+<li><strong>Double Click</strong>: Rename instrument or sample</li>
+<li><strong>Keyboard Keys (Instrument Menu)</strong>: Left-click advances sample index (<code>0</code>–<code>15</code>), Right-click decrements.</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h2>🎼 Sheet Music View</h2>
+<p>Toggle the <strong>Sheet</strong> switch in the top dashboard (next to TB-808) to render the current pattern as standard musical notation:</p>
+<ul>
+<li>One staff per channel, with <strong>auto treble/bass clef</strong> chosen from each channel&#39;s average pitch around middle C. The clef can be overridden per staff.</li>
+<li><strong>Click a staff</strong> to enter a note at that position (existing instrument/volume/effect data on the cell is preserved); <strong>right-click</strong> clears it.</li>
+<li>An in-view <strong>Ch / Inst</strong> switch regroups the staves: <em>Ch</em> mode shows one staff per channel (fully editable); <em>Inst</em> mode groups staves by instrument and labels them with instrument names (view-only).</li>
+<li>Staff heights grow automatically with ledger-line headroom, so notes far above or below the staff are never clipped. Notation uses the system font (Segoe UI Symbol on Windows) — no font installation required.</li>
+<li>While a MIDI recording is running, the view polls pattern data continuously, so notation follows the performance live (same as the pattern grid).</li>
+</ul>
+<h2>🎚️ Resonance Filter &amp; Envelope</h2>
+<p>Instruments gain a third envelope type alongside Volume and Panning: <strong>Resonance</strong> (Instrument Editor → envelope tabs: Volume / Panning / Resonance).</p>
+<ul>
+<li>Each playing voice runs a per-voice <strong>RBJ biquad lowpass filter</strong>. The instrument&#39;s resonance envelope value (0–64) drives both the <strong>cutoff</strong> (log-mapped from 40 Hz up to 0.45 × sample rate) and the <strong>resonance/Q</strong> (0.5–6.0), giving classic swept-filter sounds tracked to the envelope.</li>
+<li>The filter is bypassed entirely when an instrument&#39;s resonance envelope is disabled, so legacy modules render bit-identically to the original engine.</li>
+<li>Filter state resets on every note trigger, and the envelope is clamped on key-off exactly like the volume envelope.</li>
+<li>Resonance envelopes are preserved in the <strong>.vxm project format</strong> (envelope type 2) and in the engine&#39;s per-instrument storage.</li>
+<li><strong>Envelope shape presets</strong>: three one-click buttons in the instrument editor apply classic shapes to whichever envelope tab is selected (Volume / Panning / Resonance) — a <strong>square</strong> (square-wave) shape, a <strong>zigzag down</strong> and a <strong>zigzag up</strong> (staircase ramps). Applying a preset also switches the envelope on; the points stay fully editable afterwards.</li>
+</ul>
+<h2>🎛️ VST2 FX Chain (Post-Processing Plugins)</h2>
+<p>The <strong>FX</strong> button in the top dashboard opens the VST2 host: user-supplied <strong>VST 2.4 plugins</strong> are loaded as a master post-processing chain <em>after</em> the tracker engine renders, so every channel passes through them.</p>
+<ul>
+<li><strong>Scan</strong> finds installed VST2 plugins in the standard Windows locations (<code>Common Files\VST2</code>, <code>Steinberg\VSTPlugins</code>, <code>VSTPlugins</code>). 32-bit DLLs are flagged as incompatible with the 64-bit host.</li>
+<li>Loaded effects appear in the chain with their input/output counts and <strong>live parameter sliders</strong>; each effect can be bypassed individually.</li>
+<li>The loaded chain is remembered across restarts (paths are persisted locally) and auto-loaded at startup.</li>
+<li><strong>Saved with the song</strong>: the <code>.vxm</code> project file embeds the whole chain — plugin paths, bypass states and every parameter position — and restores it automatically when the project loads.</li>
+<li>Works with any VST2 plugin — e.g. Valhalla reverbs, delays, and other third-party effects.</li>
+</ul>
+<blockquote>
+<p><strong>Valhalla licensing note:</strong> Valhalla VST2 plugins output a dry passthrough signal until they are authorized with your personal <code>.vkeyfile</code> license. Authorization happens through the plugin&#39;s own dialog the first time it runs in a host (browse to the keyfile). License files are personal material and are deliberately <strong>not</strong> committed to this repository — keep your <code>.vkeyfile</code> out of any public repo.</p>
+</blockquote>
+<hr>
+<h2>🥁 TB-808 Rhythm Composer</h2>
+<p>A standalone TR-808 emulation (WebAudio) running in its own window — toggle <strong>TB-808</strong> in the top dashboard to open/close it. It follows the main tracker&#39;s BPM and transport automatically.</p>
+<ul>
+<li><strong>Two sound engines</strong>: synthesized analog 808 voices, or an open-source sample bank (Dirt Samples) — switch in the top bar.</li>
+<li><strong>12 channel strips</strong>: ACcent, BassDrum, SnareDrum, Low/Mid/Hi Toms (each with a conga toggle), RimShot (with CLaves toggle), handClaP (with MAracas toggle), CowBell, CYmbal, OpenHihat, CLsd Hihat — each strip has LEVEL plus voice-specific controls (TONE / TUNING, DECAY, SNAPPY).</li>
+<li><strong>Sequencer deck</strong>: 16 step pads, BASIC VARIATION switch (A / AB / B), I/F-VARIATION switch (A / B), PRE-SCALE (1 = 8th triplet, 2 = 16th triplet, 3 = 16th note, 4 = 32nd note) with notation graphics, AUTO FILL IN (measures), INTRO SET / FILL IN TRIGGER, TAP tempo, START/STOP, and STEP NO / 1st PART / 2nd PART LEDs.</li>
+<li><strong>PATTERN WRITE modes</strong>: 1st / 2nd / MAN / PLAY / COMP / CLR knob; the PATTERN CLEAR button clears on click, or drag it onto a step button to set the pattern length.</li>
+<li><strong>Top bar utilities</strong>: Reset, engine switch, <strong>REC</strong> (records the TB-808 master output to a 16-bit stereo WAV), <strong>MIX</strong> (live per-channel level meters), three presets (Electro, Boom Bap, Classic House), Export Pattern JSON, and a live status readout (BPM, bank, mode, instrument, scale).</li>
+<li><strong>Project files</strong>: the TB-808 state is embedded in <code>.vxm</code> song files — saving a project grabs the drum patterns (when the window is open) and loading restores them.</li>
+</ul>
+<h2>💾 VXM Project Format</h2>
+<p>The <code>.vxm</code> file is a JSON project container (schema v1) holding the complete session:</p>
+<ul>
+<li><strong>Song</strong>: module name, BPM, speed, channels, global volume, order list, every pattern (note/instr/vol/effect cells) and every instrument — including the volume, panning and <strong>resonance</strong> envelopes — plus all sample audio (base64).</li>
+<li><strong>TB-808</strong>: the drum machine&#39;s full state (patterns, banks, tempo, engine parameters) when its window is open.</li>
+<li><strong>VST FX chain</strong>: every loaded VST2 plugin with its path, bypass state and <strong>all parameter positions</strong>, restored automatically on load (and kept in sync with the startup auto-load list).</li>
+</ul>
+<p>Save from the Disk view (<strong>Save VXM</strong> button); <code>.vxm</code> files are detected case-insensitively — double-click or use Load Module to open one.</p>
+<hr>
+<h2>🚀 Building &amp; Running</h2>
+<h3>Prerequisites</h3>
+<ul>
+<li><a href="https://nodejs.org/">Node.js</a> (v18+)</li>
+<li><a href="https://www.rust-lang.org/">Rust</a> (1.70+)</li>
+<li><a href="https://tauri.app/">Tauri CLI</a></li>
+</ul>
+<h3>Development</h3>
+<pre><code class="language-bash">npm install
+npm run tauri dev
+</code></pre>
+<h3>Production Build</h3>
+<pre><code class="language-bash">npm run tauri build
+</code></pre>
+
+</main>
+<footer>
+  Vox Tracker on FT2 &mdash; <a href="https://github.com/ludiusvox/ft2-clone-windows-react">github.com/ludiusvox/ft2-clone-windows-react</a>
+</footer>
+<script>
+// Keep the download button pointed at the newest release asset.
+fetch('https://api.github.com/repos/ludiusvox/ft2-clone-windows-react/releases/latest', { headers: { 'Accept': 'application/vnd.github+json' } })
+  .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error(r.status)); })
+  .then(function (rel) {
+    document.getElementById('dl-ver').textContent = rel.tag_name;
+    var asset = (rel.assets || []).filter(function (a) { return /Setup-.*\.exe$/i.test(a.name); })[0];
+    if (asset) document.getElementById('dl-setup').href = asset.browser_download_url;
+  })
+  .catch(function () { /* keep the static fallback link */ });
+</script>
+</body>
+</html>

@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 260" width="800" height="260">
+  <defs>
+    <!-- Background Gradient -->
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B1120" />
+      <stop offset="100%" stop-color="#111C33" />
+    </linearGradient>
+
+    <!-- WAV Waveform Gradient -->
+    <linearGradient id="waveGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#06B6D4" />
+      <stop offset="50%" stop-color="#3B82F6" />
+      <stop offset="100%" stop-color="#8B5CF6" />
+    </linearGradient>
+  </defs>
+
+  <!-- Background -->
+  <rect width="800" height="260" rx="20" fill="url(#bgGrad)" />
+
+  <!-- Subtle Center Axis Line -->
+  <line x1="48" y1="130" x2="752" y2="130" stroke="url(#waveGrad)" stroke-width="1.5" opacity="0.35" />
+
+  <!-- WAV Waveform Bars -->
+  <g fill="url(#waveGrad)" opacity="0.62">
+    <rect x="68"  y="124" width="6" height="12"  rx="3" />
+    <rect x="82"  y="120" width="6" height="20"  rx="3" />
+    <rect x="96"  y="112" width="6" height="36"  rx="3" />
+    <rect x="110" y="118" width="6" height="24"  rx="3" />
+    <rect x="124" y="104" width="6" height="52"  rx="3" />
+    <rect x="138" y="90"  width="6" height="80"  rx="3" />
+    <rect x="152" y="108" width="6" height="44"  rx="3" />
+    <rect x="166" y="116" width="6" height="28"  rx="3" />
+    <rect x="180" y="96"  width="6" height="68"  rx="3" />
+    <rect x="194" y="66"  width="6" height="128" rx="3" />
+    <rect x="208" y="42"  width="6" height="176" rx="3" />
+    <rect x="222" y="28"  width="6" height="204" rx="3" />
+    <rect x="236" y="56"  width="6" height="148" rx="3" />
+    <rect x="250" y="38"  width="6" height="184" rx="3" />
+    <rect x="264" y="72"  width="6" height="116" rx="3" />
+    <rect x="278" y="92"  width="6" height="76"  rx="3" />
+    <rect x="292" y="110" width="6" height="40"  rx="3" />
+    <rect x="306" y="118" width="6" height="24"  rx="3" />
+    <rect x="320" y="120" width="6" height="20"  rx="3" />
+    <rect x="334" y="114" width="6" height="32"  rx="3" />
+    <rect x="348" y="118" width="6" height="24"  rx="3" />
+    <rect x="362" y="102" width="6" height="56"  rx="3" />
+    <rect x="376" y="76"  width="6" height="108" rx="3" />
+    <rect x="390" y="48"  width="6" height="164" rx="3" />
+    <rect x="404" y="24"  width="6" height="212" rx="3" />
+    <rect x="418" y="44"  width="6" height="172" rx="3" />
+    <rect x="432" y="34"  width="6" height="192" rx="3" />
+    <rect x="446" y="62"  width="6" height="136" rx="3" />
+    <rect x="460" y="84"  width="6" height="92"  rx="3" />
+    <rect x="474" y="52"  width="6" height="156" rx="3" />
+    <rect x="488" y="68"  width="6" height="124" rx="3" />
+    <rect x="502" y="94"  width="6" height="72"  rx="3" />
+    <rect x="516" y="106" width="6" height="48"  rx="3" />
+    <rect x="530" y="86"  width="6" height="88"  rx="3" />
+    <rect x="544" y="60"  width="6" height="140" rx="3" />
+    <rect x="558" y="46"  width="6" height="168" rx="3" />
+    <rect x="572" y="76"  width="6" height="108" rx="3" />
+    <rect x="586" y="94"  width="6" height="72"  rx="3" />
+    <rect x="600" y="80"  width="6" height="100" rx="3" />
+    <rect x="614" y="98"  width="6" height="64"  rx="3" />
+    <rect x="628" y="110" width="6" height="40"  rx="3" />
+    <rect x="642" y="116" width="6" height="28"  rx="3" />
+    <rect x="656" y="112" width="6" height="36"  rx="3" />
+    <rect x="670" y="118" width="6" height="24"  rx="3" />
+    <rect x="684" y="122" width="6" height="16"  rx="3" />
+    <rect x="698" y="120" width="6" height="20"  rx="3" />
+    <rect x="712" y="124" width="6" height="12"  rx="3" />
+    <rect x="726" y="126" width="6" height="8"   rx="3" />
+  </g>
+
+  <!-- Text Cutout Outlines -->
+  <text x="400" y="132"
+        text-anchor="middle"
+        font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"
+        font-size="56"
+        font-weight="800"
+        letter-spacing="2"
+        fill="none"
+        stroke="#0D1528"
+        stroke-width="14"
+        stroke-linejoin="round">
+    VOX TRACKER
+  </text>
+  <text x="400" y="182"
+        text-anchor="middle"
+        font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"
+        font-size="22"
+        font-weight="700"
+        letter-spacing="6"
+        fill="none"
+        stroke="#0D1528"
+        stroke-width="10"
+        stroke-linejoin="round">
+    BASED ON FT2
+  </text>
+
+  <!-- Foreground Logo Text -->
+  <text x="400" y="132"
+        text-anchor="middle"
+        font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"
+        font-size="56"
+        font-weight="800"
+        letter-spacing="2"
+        fill="#F8FAFC">
+    VOX<tspan fill="#22D3EE"> TRACKER</tspan>
+  </text>
+  <text x="400" y="182"
+        text-anchor="middle"
+        font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif"
+        font-size="22"
+        font-weight="700"
+        letter-spacing="6"
+        fill="#22D3EE">
+    BASED ON FT2
+  </text>
+</svg>
