@@ -77,12 +77,12 @@ This tracker uses a hybrid architecture to guarantee 100% bit-exact audio reprod
 * **Numpad / ***: Octave Up/Down
 * **Numpad + -**: Instrument Up/Down
 
-### Piano Keyboard (QWERTY)
-In Edit mode, the computer keyboard acts as a piano keyboard:
-* **Z, X, C, V, B, N, M, ...**: Lower Octave (White Keys)
-* **S, D, G, H, J, ...**: Lower Octave (Black Keys)
-* **Q, W, E, R, T, Y, U, I, ...**: Upper Octave (White Keys)
-* **2, 3, 5, 6, 7, ...**: Upper Octave (Black Keys)
+### Note Input (MIDI Controller)
+Notes are entered with a hardware MIDI controller — the computer keyboard is not used for note entry:
+* Select up to 3 MIDI input devices in **Config → MIDI input**; each selected device reserves its own channel range (per-device polyphony).
+* Note mapping follows FT2 convention: FT2 note = MIDI note − 11 (middle C, MIDI 60 → C-4). Velocity sets volume; sustain pedal (CC64) holds notes.
+* **Right Shift** toggles MIDI recording — played notes are written into the pattern at the current position.
+* Notes can also be entered by clicking staves in the **Sheet Music** view.
 
 ---
 

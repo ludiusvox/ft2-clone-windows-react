@@ -94,13 +94,9 @@ function KeyboardTab() {
           <span className="text-white font-bold">Space</span>
         </div>
 
-        <div className="flex justify-between border-b border-border/50 pb-1">
-          <span className="text-textDim">Piano Keys (Lower)</span>
-          <span className="text-white font-bold">Z X C V B N M</span>
-        </div>
-        <div className="flex justify-between border-b border-border/50 pb-1">
-          <span className="text-textDim">Piano Keys (Upper)</span>
-          <span className="text-white font-bold">Q W E R T Y U I</span>
+        <div className="col-span-2 flex justify-between border-b border-border/50 pb-1">
+          <span className="text-textDim">Note Input</span>
+          <span className="text-white font-bold">Hardware MIDI controller (select devices in Config → MIDI input)</span>
         </div>
 
         <div className="flex justify-between border-b border-border/50 pb-1">
