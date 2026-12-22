@@ -17,4 +17,11 @@ cpal = "0.15"
 midir = "0.10"
 
 [features]
+# Production builds MUST embed the frontend (frontendDist ../dist) instead of
+# navigating to devUrl at runtime. Without this feature as a default, plain
+# `cargo build --release` compiles the tauri crate in dev mode (cfg(dev)) and
+# the installed exe shows "localhost refused to connect" (ERR_CONNECTION_REFUSED)
+# when no Vite dev server is running. `tauri dev` strips default features,
+# so dev-mode HMR against http://localhost:1420 is unaffected.
+default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]

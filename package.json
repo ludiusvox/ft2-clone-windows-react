@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "build:site": "node scripts/build-site.mjs",
-    "installer": "\"C:/Users/Aaron/AppData/Local/Programs/Inno Setup 6/ISCC.exe\" installer/setup.iss"
+    "installer": "\"C:/Users/Aaron/AppData/Local/Programs/INNOSE~1/ISCC.exe\" installer/setup.iss"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
