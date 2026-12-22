@@ -27,3 +27,17 @@ vs2026_project/ft2-clone/x64/*
 *.recipe
 *.iobj
 *.enc
+
+# Personal license material — this repo is PUBLIC, never commit these
+*.vkeyfile
+Valhalla-ValhallaPlate-license/
+Valhalla-ValhallaPlate-license.zip
+ValhallaPlateWin_*.zip
+
+# Local junk / backups — never commit
+nul
+EXPLORER.MOD
+UML_REPORT.md
+ai_studio_code.txt
+*_old/
+Deadlocktest.vxm

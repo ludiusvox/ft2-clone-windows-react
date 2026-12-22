@@ -29,7 +29,10 @@ This tracker uses a hybrid architecture to guarantee 100% bit-exact audio reprod
 * **Module Support**: XM, MOD
 * **Sample Support**: WAV, IFF, RAW
 * **Song Structure**: Up to 32 channels per pattern, arranged via Order List. Each cell consists of:
-  `Note` - `Instr` - `Vol` - `Effect`
+  `Note` - `Instr` - `Vol` - `FX`
+* **Sheet Music View**: pattern cells rendered as standard notation (treble/bass clef), editable by clicking staves
+* **Resonance Filter**: per-instrument resonance envelope driving a per-voice biquad lowpass (cutoff + Q)
+* **VST2 FX Chain**: host user VST2 plugins as master post-processing effects (e.g. Valhalla reverbs)
 
 ---
 
@@ -128,6 +131,38 @@ In Edit mode, the computer keyboard acts as a piano keyboard:
   * **Left Click**: Select instrument / sample
   * **Double Click**: Rename instrument or sample
   * **Keyboard Keys (Instrument Menu)**: Left-click advances sample index (`0`–`15`), Right-click decrements.
+
+---
+
+## 🎼 Sheet Music View
+
+Toggle the **Sheet** switch in the top dashboard (next to TB-808) to render the current pattern as standard musical notation:
+
+* One staff per channel, with **auto treble/bass clef** chosen from each channel's average pitch around middle C. The clef can be overridden per staff.
+* **Click a staff** to enter a note at that position (existing instrument/volume/effect data on the cell is preserved); **right-click** clears it.
+* An in-view **Ch / Inst** switch regroups the staves: *Ch* mode shows one staff per channel (fully editable); *Inst* mode groups staves by instrument and labels them with instrument names (view-only).
+* Staff heights grow automatically with ledger-line headroom, so notes far above or below the staff are never clipped. Notation uses the system font (Segoe UI Symbol on Windows) — no font installation required.
+* While a MIDI recording is running, the view polls pattern data continuously, so notation follows the performance live (same as the pattern grid).
+
+## 🎚️ Resonance Filter & Envelope
+
+Instruments gain a third envelope type alongside Volume and Panning: **Resonance** (Instrument Editor → envelope tabs: Volume / Panning / Resonance).
+
+* Each playing voice runs a per-voice **RBJ biquad lowpass filter**. The instrument's resonance envelope value (0–64) drives both the **cutoff** (log-mapped from 40 Hz up to 0.45 × sample rate) and the **resonance/Q** (0.5–6.0), giving classic swept-filter sounds tracked to the envelope.
+* The filter is bypassed entirely when an instrument's resonance envelope is disabled, so legacy modules render bit-identically to the original engine.
+* Filter state resets on every note trigger, and the envelope is clamped on key-off exactly like the volume envelope.
+* Resonance envelopes are preserved in the **.vxm project format** (envelope type 2) and in the engine's per-instrument storage.
+
+## 🎛️ VST2 FX Chain (Post-Processing Plugins)
+
+The **FX** button in the top dashboard opens the VST2 host: user-supplied **VST 2.4 plugins** are loaded as a master post-processing chain *after* the tracker engine renders, so every channel passes through them.
+
+* **Scan** finds installed VST2 plugins in the standard Windows locations (`Common Files\VST2`, `Steinberg\VSTPlugins`, `VSTPlugins`). 32-bit DLLs are flagged as incompatible with the 64-bit host.
+* Loaded effects appear in the chain with their input/output counts and **live parameter sliders**; each effect can be bypassed individually.
+* The loaded chain is remembered across restarts (paths are persisted locally) and auto-loaded at startup.
+* Works with any VST2 plugin — e.g. Valhalla reverbs, delays, and other third-party effects.
+
+> **Valhalla licensing note:** Valhalla VST2 plugins output a dry passthrough signal until they are authorized with your personal `.vkeyfile` license. Authorization happens through the plugin's own dialog the first time it runs in a host (browse to the keyfile). License files are personal material and are deliberately **not** committed to this repository — keep your `.vkeyfile` out of any public repo.
 
 ---
 

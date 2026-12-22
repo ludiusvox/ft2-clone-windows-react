@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { ViewMode, SyncState, ModuleInfo } from '../App';
-import { Play, Square, HardDrive, Settings, Info, SlidersHorizontal, Activity, ArrowUp, ArrowDown, Maximize, CircleHelp, Circle } from 'lucide-react';
+import { Play, Square, HardDrive, Settings, Info, SlidersHorizontal, Activity, ArrowUp, ArrowDown, Maximize, CircleHelp, Circle, AudioWaveform } from 'lucide-react';
 import { toggleFullscreen } from '../utils/fullscreen';
 import logoUrl from '../../../ai_studio_code.svg';
 
@@ -693,6 +693,7 @@ export function TopDashboard({ viewMode, setViewMode, syncState, moduleInfo, sel
             <button className={`modern-btn !px-1 py-1 text-[10px] ${viewMode === 'instr' ? 'modern-btn-active' : ''}`} onClick={() => setViewMode('instr')}><SlidersHorizontal size={10}/> Inst</button>
             <button className={`modern-btn !px-1 py-1 text-[10px] ${viewMode === 'disk' ? 'modern-btn-active' : ''}`} onClick={() => setViewMode('disk')}><HardDrive size={10}/> Disk</button>
             <button className={`modern-btn !px-1 py-1 text-[10px] ${viewMode === 'config' ? 'modern-btn-active' : ''}`} onClick={() => setViewMode('config')}><Settings size={10}/> Cfg</button>
+            <button className={`modern-btn !px-1 py-1 text-[10px] ${viewMode === 'fx' ? 'modern-btn-active' : ''}`} onClick={() => setViewMode('fx')}><AudioWaveform size={10}/> FX</button>
             <div className="flex gap-1">
               <button className={`modern-btn flex-1 !px-1 py-1 text-[10px] ${viewMode === 'help' ? 'modern-btn-active' : ''}`} onClick={() => setViewMode('help')}><CircleHelp size={10}/> Help</button>
               <button className={`modern-btn flex-1 !px-1 py-1 text-[10px] ${viewMode === 'about' ? 'modern-btn-active' : ''}`} onClick={() => setViewMode('about')}><Info size={10}/> Abt</button>

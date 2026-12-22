@@ -8,6 +8,7 @@ import { SheetMusic } from './components/SheetMusic';
 import { SampleEditor } from './components/SampleEditor';
 import { InstrumentEditor } from './components/InstrumentEditor';
 import { Config } from './components/views/Config';
+import { VstFx } from './components/views/VstFx';
 import { Help } from './components/views/Help';
 import { DiskOp, About, Nibbles } from './components/views/Placeholders';
 import { useHotkeys } from './hooks/useHotkeys';
@@ -42,7 +43,7 @@ export interface SyncState {
   orders?: number[];
 }
 
-export type ViewMode = 'pattern' | 'sheet' | 'sample' | 'disk' | 'instr' | 'config' | 'help' | 'about' | 'nibbles';
+export type ViewMode = 'pattern' | 'sheet' | 'sample' | 'disk' | 'instr' | 'config' | 'help' | 'about' | 'nibbles' | 'fx';
 
 function App() {
   const [viewMode, setViewMode] = useState<ViewMode>('pattern');
@@ -74,6 +75,26 @@ function App() {
   useEffect(() => {
     fetchModuleInfo();
   }, [fetchModuleInfo]);
+
+  // Auto-load the saved VST2 FX chain on startup (paths persisted by the FX view).
+  useEffect(() => {
+    (async () => {
+      try {
+        const raw = localStorage.getItem('vst.chain');
+        if (!raw) return;
+        const paths = JSON.parse(raw);
+        if (!Array.isArray(paths)) return;
+        for (const p of paths) {
+          if (typeof p !== 'string') continue;
+          try {
+            await invoke('vst_load', { path: p });
+          } catch (e) {
+            console.warn('VST auto-load failed:', p, e);
+          }
+        }
+      } catch { /* ignore */ }
+    })();
+  }, []);
 
   const bcRef = useRef<BroadcastChannel | null>(null);
   useEffect(() => {
@@ -245,6 +266,7 @@ function App() {
         />
       )}
       {viewMode === 'config' && <Config />}
+      {viewMode === 'fx' && <VstFx />}
       {viewMode === 'help' && <Help />}
       {viewMode === 'about' && <About />}
       {viewMode === 'nibbles' && <Nibbles />}

@@ -10,6 +10,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use midir::{MidiInput, MidiInputConnection};
 
 mod vxm;
+mod vst2;
 
 static HAS_AUDIO: AtomicBool = AtomicBool::new(false);
 static RENDER_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -864,6 +865,40 @@ fn get_audio_devices() -> Vec<String> {
     devices
 }
 
+// ---------------------------------------------------------------------------
+// VST2 post-processing FX (see vst2.rs)
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+fn vst_scan() -> Vec<vst2::ScanEntry> {
+    vst2::scan()
+}
+
+#[tauri::command]
+fn vst_load(path: String) -> Result<vst2::EffectInfo, String> {
+    vst2::load(&path)
+}
+
+#[tauri::command]
+fn vst_unload(index: usize) -> Result<(), String> {
+    vst2::unload(index)
+}
+
+#[tauri::command]
+fn vst_list() -> Vec<vst2::EffectInfo> {
+    vst2::list()
+}
+
+#[tauri::command]
+fn vst_set_param(effect_index: usize, param_index: usize, value: f32) -> Result<(), String> {
+    vst2::set_param(effect_index, param_index, value)
+}
+
+#[tauri::command]
+fn vst_set_enabled(effect_index: usize, enabled: bool) -> Result<(), String> {
+    vst2::set_enabled(effect_index, enabled)
+}
+
 #[tauri::command]
 fn get_midi_input_devices() -> Vec<String> {
     suppress_alsa_stderr();
@@ -995,6 +1030,7 @@ fn init_cpal_audio() -> Option<cpal::Stream> {
     let sample_rate = config.sample_rate().0;
 
     unsafe { ft2_api_init(sample_rate as c_int); }
+    vst2::set_audio_config(sample_rate as u32, 0);
 
     let sample_format = config.sample_format();
     let stream_config: cpal::StreamConfig = config.into();
@@ -1007,6 +1043,7 @@ fn init_cpal_audio() -> Option<cpal::Stream> {
                 let num_frames = if num_channels > 0 { data.len() / num_channels } else { data.len() / 2 };
                 if num_frames > 0 {
                     unsafe { ft2_api_render_interleaved(data.as_mut_ptr(), num_frames as c_int); }
+                    vst2::process_master(data, num_frames);
                     RENDER_COUNTER.fetch_add(1, Ordering::Relaxed);
                     LAST_AUDIO_TIME.store(current_time_millis(), Ordering::Relaxed);
                 }
@@ -1023,6 +1060,7 @@ fn init_cpal_audio() -> Option<cpal::Stream> {
                 if num_frames > 0 {
                     let mut f32_buf = vec![0.0f32; num_frames * 2];
                     unsafe { ft2_api_render_interleaved(f32_buf.as_mut_ptr(), num_frames as c_int); }
+                    vst2::process_master(&mut f32_buf, num_frames);
                     RENDER_COUNTER.fetch_add(1, Ordering::Relaxed);
                     LAST_AUDIO_TIME.store(current_time_millis(), Ordering::Relaxed);
                     let samples_to_copy = data.len().min(f32_buf.len());
@@ -1044,6 +1082,7 @@ fn init_cpal_audio() -> Option<cpal::Stream> {
                 if num_frames > 0 {
                     let mut f32_buf = vec![0.0f32; num_frames * 2];
                     unsafe { ft2_api_render_interleaved(f32_buf.as_mut_ptr(), num_frames as c_int); }
+                    vst2::process_master(&mut f32_buf, num_frames);
                     RENDER_COUNTER.fetch_add(1, Ordering::Relaxed);
                     LAST_AUDIO_TIME.store(current_time_millis(), Ordering::Relaxed);
                     let samples_to_copy = data.len().min(f32_buf.len());
@@ -1203,7 +1242,13 @@ pub fn run() {
             set_sample_map,
             set_note_sample,
             vxm::save_vxm,
-            vxm::load_vxm
+            vxm::load_vxm,
+            vst_scan,
+            vst_load,
+            vst_unload,
+            vst_list,
+            vst_set_param,
+            vst_set_enabled
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
