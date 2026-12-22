@@ -204,6 +204,16 @@ function MouseTab() {
             <li><strong className="text-accent">Double Click:</strong> Rename</li>
           </ul>
         </div>
+
+        <div className="bg-bg border border-border/50 p-3 rounded">
+          <h3 className="text-white font-bold mb-2">Instrument Editor — Envelopes</h3>
+          <ul className="list-disc list-inside text-textDim flex flex-col gap-1">
+            <li><strong className="text-accent">Envelope tabs:</strong> Volume / Panning / Resonance — pick which envelope to edit</li>
+            <li><strong className="text-accent">Shape presets:</strong> Square (square wave), Zigzag Down and Zigzag Up (staircase ramps) apply the shape to the selected envelope and turn it on</li>
+            <li><strong className="text-accent">Graph click:</strong> adds a point at the clicked position (up to 12 points); Add/Del manage points</li>
+            <li><strong className="text-accent">On checkbox:</strong> enables/disables the envelope; Sustain and Env.loop set sustain point and loop range</li>
+          </ul>
+        </div>
       </div>
     </>
   );

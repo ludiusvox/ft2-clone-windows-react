@@ -76,6 +76,18 @@ const ENV_TABS: { label: string; type: EnvType; color: string }[] = [
   { label: 'Resonance', type: 2, color: '#B388FF' },
 ];
 
+type PresetKind = 'square' | 'zigzag-down' | 'zigzag-up';
+
+// Envelope shape presets: [tick, value] points over the 0..325 tick span, values 0..64.
+const ENVELOPE_PRESETS: Record<PresetKind, number[][]> = {
+  // Square wave: two full on/off cycles
+  square: [[0, 64], [81, 64], [81, 0], [162, 0], [162, 64], [243, 64], [243, 0], [325, 0]],
+  // Descending staircase 64 -> 0 (4 steps)
+  'zigzag-down': [[0, 64], [65, 64], [65, 48], [130, 48], [130, 32], [195, 32], [195, 16], [260, 16], [260, 0], [325, 0]],
+  // Ascending staircase 0 -> 64 (4 steps)
+  'zigzag-up': [[0, 0], [65, 0], [65, 16], [130, 16], [130, 32], [195, 32], [195, 48], [260, 48], [260, 64], [325, 64]],
+};
+
 export function InstrumentEditor({ selectedInstr, moduleInfo, selectedSample, setSelectedSample }: Props) {
   const instName = moduleInfo?.instrument_names[selectedInstr - 1] || '';
 
@@ -140,6 +152,30 @@ export function InstrumentEditor({ selectedInstr, moduleInfo, selectedSample, se
     if (envType === 0) updateVolEnv(next);
     else if (envType === 1) updatePanEnv(next);
     else updateResEnv(next);
+  };
+
+  // Apply one of the envelope shape presets to the given envelope. Turns the
+  // envelope ON so the preset is immediately audible, and clamps sustain/loop
+  // point indices into the new point count.
+  const applyPreset = (envType: EnvType, kind: PresetKind) => {
+    const pts = ENVELOPE_PRESETS[kind];
+    const env = envType === 0 ? volEnv : envType === 1 ? panEnv : resEnv;
+    const points = env.points.map(p => [...p]);
+    for (let i = 0; i < 12; i++) points[i] = i < pts.length ? [...pts[i]] : [0, 0];
+    const np = pts.length;
+    const sustainPoint = Math.max(0, Math.min(env.sustain_point, np - 1));
+    const loopStart = Math.max(0, Math.min(env.loop_start, np - 1));
+    const loopEnd = Math.max(loopStart, Math.min(env.loop_end, np - 1));
+    const next: Ft2Envelope = {
+      ...env,
+      flags: env.flags | 1,
+      num_points: np,
+      points,
+      sustain_point: sustainPoint,
+      loop_start: loopStart,
+      loop_end: loopEnd,
+    };
+    applyEnv(envType, next);
   };
 
   const updateParams = (next: Ft2InstrumentParams) => {
@@ -315,6 +351,24 @@ export function InstrumentEditor({ selectedInstr, moduleInfo, selectedSample, se
           <div className="flex gap-1">
             <button className="modern-btn flex-1 !px-1 !py-0.5 text-[10px]" onClick={addPoint}>Add</button>
             <button className="modern-btn flex-1 !px-1 !py-0.5 text-[10px]" onClick={delPoint}>Del</button>
+          </div>
+
+          <div className="flex gap-1" title="Envelope shape presets (applies to the selected envelope tab)">
+            <button
+              className="modern-btn flex-1 !px-1 !py-0.5 flex items-center justify-center"
+              title="Square envelope preset"
+              onClick={() => applyPreset(envType, 'square')}
+            ><Square size={11}/></button>
+            <button
+              className="modern-btn flex-1 !px-1 !py-0.5 flex items-center justify-center"
+              title="Zigzag down envelope preset"
+              onClick={() => applyPreset(envType, 'zigzag-down')}
+            ><TrendingDown size={11}/></button>
+            <button
+              className="modern-btn flex-1 !px-1 !py-0.5 flex items-center justify-center"
+              title="Zigzag up envelope preset"
+              onClick={() => applyPreset(envType, 'zigzag-up')}
+            ><TrendingUp size={11}/></button>
           </div>
 
           <div className="flex-1 border border-border rounded p-1 flex flex-col justify-around bg-bg text-[10px]">

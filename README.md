@@ -152,6 +152,7 @@ Instruments gain a third envelope type alongside Volume and Panning: **Resonance
 * The filter is bypassed entirely when an instrument's resonance envelope is disabled, so legacy modules render bit-identically to the original engine.
 * Filter state resets on every note trigger, and the envelope is clamped on key-off exactly like the volume envelope.
 * Resonance envelopes are preserved in the **.vxm project format** (envelope type 2) and in the engine's per-instrument storage.
+* **Envelope shape presets**: three one-click buttons in the instrument editor apply classic shapes to whichever envelope tab is selected (Volume / Panning / Resonance) — a **square** (square-wave) shape, a **zigzag down** and a **zigzag up** (staircase ramps). Applying a preset also switches the envelope on; the points stay fully editable afterwards.
 
 ## 🎛️ VST2 FX Chain (Post-Processing Plugins)
 
