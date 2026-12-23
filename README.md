@@ -12,6 +12,12 @@ A modern reimagining of the classic 1996 DOS music tracker **FastTracker II**, c
   <img src="./screenshot.png" alt="Vox Tracker on FT2 — main dashboard" width="900" />
 </p>
 
+## 🎬 Watch
+
+<iframe width="560" height="315" src="https://www.youtube.com/embed/eCTryvEpx34" title="VoxTracker test release" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
+
+*Video: [VoxTracker test release](https://www.youtube.com/watch?v=eCTryvEpx34) — Aaron Linder*
+
 ## ⬇️ Download (Windows)
 
 * **Installer**: grab the latest `VoxTrackerOnFT2-Setup-*.exe` from [GitHub Releases](https://github.com/ludiusvox/ft2-clone-windows-react/releases/latest) — installs the app together with its SDL2 runtime DLL (per-user, no admin required), with Start-menu/Desktop shortcuts and an option to launch immediately.

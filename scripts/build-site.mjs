@@ -77,6 +77,7 @@ const html = `<!DOCTYPE html>
   .markdown-body blockquote { border-left: 4px solid var(--border); color: var(--muted); margin: 0 0 16px; padding: 0 1em; }
   .markdown-body hr { border: none; border-top: 2px solid var(--border); margin: 24px 0; }
   .markdown-body img { max-width: 100%; }
+  .markdown-body iframe { max-width: 100%; border: 1px solid var(--border); border-radius: 8px; display: block; margin: 0 auto 12px; }
   footer { text-align: center; color: var(--muted); font-size: .85em; padding: 0 20px 40px; }
   footer a { color: var(--accent); }
 </style>
