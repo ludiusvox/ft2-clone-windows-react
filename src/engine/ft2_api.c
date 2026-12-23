@@ -696,6 +696,17 @@ int32_t ft2_api_get_sample_position(int ch) {
     return pos;
 }
 
+// Current playback period of an engine channel (0 = inactive/unknown).
+// Used by tests to observe pitch-bend offsets; small enough to be useful
+// for debugging too.
+int32_t ft2_api_get_channel_period(int ch) {
+    if (ch < 0 || ch >= MAX_CHANNELS) return 0;
+    api_lock();
+    int32_t p = (int32_t)channel[ch].finalPeriod;
+    api_unlock();
+    return p;
+}
+
 void ft2_api_set_channel_mute(int ch, bool mute) {
     if (ch < 0 || ch >= MAX_CHANNELS) return;
     api_lock();

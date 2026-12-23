@@ -11,6 +11,7 @@ import { Config } from './components/views/Config';
 import { VstFx } from './components/views/VstFx';
 import { Help } from './components/views/Help';
 import { DiskOp, About, Nibbles } from './components/views/Placeholders';
+import { UpdateAlert } from './components/UpdateAlert';
 import { useHotkeys } from './hooks/useHotkeys';
 import { useAppConfig } from './config/settings';
 
@@ -270,6 +271,7 @@ function App() {
       {viewMode === 'help' && <Help />}
       {viewMode === 'about' && <About />}
       {viewMode === 'nibbles' && <Nibbles />}
+      <UpdateAlert />
     </div>
   );
 }

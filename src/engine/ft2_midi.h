@@ -26,6 +26,7 @@ void ft2_midi_set_enabled(bool enabled);      // master switch for MIDI input
 void ft2_midi_note_on(uint8_t midi_ch, uint8_t note, uint8_t vel, int dev);
 void ft2_midi_note_off(uint8_t midi_ch, uint8_t note, int dev);
 void ft2_midi_sustain(bool down, int dev);          // CC64 sustain pedal, per device
+void ft2_midi_pitch_bend(uint8_t midi_ch, int value14, int dev); // 14-bit bend wheel, per device
 void ft2_midi_all_off(int dev);                     // panic; dev < 0 = all devices
 void ft2_midi_set_instrument(uint8_t inst);   // FT2 instrument number (1-128) for live+record
 void ft2_midi_set_record_velocity(bool on);   // record velocity -> volume column

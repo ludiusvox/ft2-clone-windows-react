@@ -51,6 +51,8 @@ This tracker uses a hybrid architecture to guarantee 100% bit-exact audio reprod
 * **Sheet Music View**: pattern cells rendered as standard notation (treble/bass clef), editable by clicking staves
 * **Resonance Filter**: per-instrument resonance envelope driving a per-voice biquad lowpass (cutoff + Q)
 * **VST2 FX Chain**: host user VST2 plugins as master post-processing effects (e.g. Valhalla reverbs)
+* **MIDI Pitch Bend**: per-controller bend wheel bends all sounding notes of that device in real time (±2 semitones full deflection)
+* **Release Update Alert**: corner popup when a newer GitHub release than the running app is published (checked at startup and every 30 min)
 
 ---
 

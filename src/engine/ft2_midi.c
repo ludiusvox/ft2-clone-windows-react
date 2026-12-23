@@ -20,6 +20,7 @@
 
 #include <stdlib.h> // before ft2 headers: ft2_replayer.h's freeSmpData() calls free()
 #include <string.h>
+#include <math.h>   // pow(): pitch bend -> period offset
 
 #include "ft2_midi.h"
 #include "ft2_api.h"       // ft2_api_lock_engine / ft2_api_set_pattern_cell
@@ -43,6 +44,7 @@ typedef struct {
     int base;                 // first engine channel of this device's pool
     int rr;                   // round-robin allocation cursor
     bool sustain_down;         // this device's CC64 pedal state
+    int bend;                 // last pitch bend value, 0..16383 (8192 = center)
     int8_t note_to_ch[128];   // MIDI note -> engine channel (-1 = free)
 } midi_device_t;
 
@@ -59,6 +61,7 @@ static void midi_reset_mapping(void)
         for (int i = 0; i < 128; i++) dev->note_to_ch[i] = -1;
         dev->rr = 0;
         dev->sustain_down = false;
+        dev->bend = 8192; // wheel centered
     }
     for (int i = 0; i < MAX_CHANNELS; i++) {
         midi_ch_note[i] = -1;
@@ -181,6 +184,40 @@ static void midi_free_channel(int dev, int ch, int note)
         midi_devices[dev].note_to_ch[note] = -1;
 }
 
+// ---------------------------------------------------------------------------
+// Pitch bend
+// ---------------------------------------------------------------------------
+
+// Full wheel deflection maps to +/- this many semitones (MIDI-standard default
+// bend range; controllers that send a different range still bend, just with a
+// different interval).
+#define FT2_MIDI_BEND_RANGE_SEMITONES 2.0
+
+// 14-bit bend value (0..16383, 8192 = center) -> pitch offset in semitones.
+static double midi_bend_semitones(int bend_value)
+{
+    return ((double)bend_value - 8192.0) / 8192.0 * FT2_MIDI_BEND_RANGE_SEMITONES;
+}
+
+// Apply a pitch bend (in semitones) to one engine channel: the engine's period
+// is inversely proportional to pitch, so a semitone offset s scales the base
+// period by 2^(-s/12). The offset is stored in ch->midiPitch, which the
+// replayer subtracts from finalPeriod every tick (updateVolPanAutoVib), so
+// held notes bend in real time while the wheel moves. finalPeriod is updated
+// here as well so the very next rendered buffer already reflects the bend.
+static void midi_apply_bend(int ch, double semitones)
+{
+    if (ch < 0 || ch >= MAX_CHANNELS) return;
+    channel_t* chp = &channel[ch];
+    const double base = (double)chp->outPeriod;
+    double bent = base * pow(2.0, -semitones / 12.0);
+    if (bent < 1.0) bent = 1.0;
+    const int32_t delta = (int32_t)base - (int32_t)(bent + 0.5);
+    chp->midiPitch = (int16_t)delta;
+    chp->finalPeriod = chp->outPeriod - chp->midiPitch;
+    chp->status |= CF_UPDATE_PERIOD;
+}
+
 // Panic: key-off every voice of device `dev`; dev < 0 panics all devices.
 void ft2_midi_all_off(int dev)
 {
@@ -239,6 +276,8 @@ void ft2_midi_note_on(uint8_t midi_ch, uint8_t note, uint8_t vel, int dev)
     // Live monitoring on the currently selected instrument
     if (midi_instrument >= 1 && midi_instrument <= MAX_INST) {
         playTone((uint8_t)ch, midi_instrument, (uint8_t)fnote, (int8_t)vol, 0, 0);
+        // New notes start at whatever the wheel is currently bent to
+        midi_apply_bend(ch, midi_bend_semitones(midi_devices[dev].bend));
         updateVoices();
     }
 
@@ -270,6 +309,32 @@ void ft2_midi_note_off(uint8_t midi_ch, uint8_t note, int dev)
         // FT2 note-off path: start the decay envelope from the sustain point
         keyOff(&channel[ch]);
         midi_free_channel(dev, ch, (int)note);
+    }
+    ft2_api_unlock_engine();
+}
+
+// Pitch bend wheel, per device: value14 is the raw 14-bit MIDI bend value
+// (0..16383, 8192 = center; LSB first, then MSB — reassembled by the Rust
+// backend). Bends every currently sounding note of this device in real time
+// and is remembered so newly played notes start at the current bend.
+void ft2_midi_pitch_bend(uint8_t midi_ch, int value14, int dev)
+{
+    (void)midi_ch; // devices are separated by pool, not by the MIDI channel byte
+    if (!midi_enabled) return;
+    if (dev < 0 || dev >= midi_device_count) return; // unknown device: drop
+    if (value14 < 0) value14 = 0;
+    if (value14 > 16383) value14 = 16383;
+
+    ft2_api_lock_engine();
+    midi_devices[dev].bend = value14;
+    const double semi = midi_bend_semitones(value14);
+
+    const int base = midi_devices[dev].base;
+    const int v = midi_devices[dev].polyphony;
+    for (int i = 0; i < v; i++) {
+        int ch = base + i;
+        if (ch < MAX_CHANNELS && midi_ch_note[ch] >= 0)
+            midi_apply_bend(ch, semi);
     }
     ft2_api_unlock_engine();
 }

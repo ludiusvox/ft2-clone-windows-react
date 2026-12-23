@@ -1889,25 +1889,21 @@ void updateVolPanAutoVib(channel_t *ch)
 		if (tmpPeriod >= 32000) // unsigned comparison!
 			tmpPeriod = 0;
 
-#ifdef HAS_MIDI
-		if (midi.enable)
-			tmpPeriod -= ch->midiPitch;
-#endif
+		// MIDI pitch bend: ch->midiPitch is a period offset set per-channel by
+		// ft2_midi.c (0 for module channels, so module playback is unaffected).
+		// Positive = pitch up = shorter period.
+		tmpPeriod -= ch->midiPitch;
 
 		ch->finalPeriod = tmpPeriod;
 		ch->status |= CF_UPDATE_PERIOD;
 	}
 	else
 	{
-		ch->finalPeriod = ch->outPeriod;
-
-#ifdef HAS_MIDI
-		if (midi.enable)
-		{
-			ch->finalPeriod -= ch->midiPitch;
+		// MIDI pitch bend (see the vibrato branch above): applied every tick,
+		// so held notes bend in real time while the wheel moves.
+		ch->finalPeriod = ch->outPeriod - ch->midiPitch;
+		if (ch->midiPitch != 0)
 			ch->status |= CF_UPDATE_PERIOD;
-		}
-#endif
 	}
 }
 

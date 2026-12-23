@@ -181,12 +181,16 @@ extern "C" {
     fn ft2_api_get_sample_raw(inst_num: c_int, smp_num: c_int, out_buf: *mut u8, max_bytes: c_int) -> c_int;
     fn ft2_api_instr_exists(inst_num: c_int) -> c_int;
     fn ft2_api_set_note_sample(inst_num: c_int, note: c_int, smp_num: u8) -> c_int;
+    fn ft2_api_get_channel_period(ch: c_int) -> c_int;
+    fn ft2_api_ensure_instrument(inst_num: c_int) -> c_int;
+    fn ft2_api_set_sample_data(inst_num: c_int, smp_num: c_int, hdr: *const Ft2SampleInfo, data: *const u8, byte_len: c_int) -> c_int;
 
     // MIDI input layer (ft2_midi.c)
     fn ft2_midi_set_enabled(enabled: bool);
     fn ft2_midi_note_on(midi_ch: u8, note: u8, vel: u8, dev: c_int);
     fn ft2_midi_note_off(midi_ch: u8, note: u8, dev: c_int);
     fn ft2_midi_sustain(down: bool, dev: c_int);
+    fn ft2_midi_pitch_bend(midi_ch: u8, value14: c_int, dev: c_int);
     fn ft2_midi_all_off(dev: c_int);
     fn ft2_midi_set_instrument(inst: u8);
     fn ft2_midi_set_record_velocity(on: bool);
@@ -305,7 +309,13 @@ fn handle_midi_bytes(_timestamp: u64, bytes: &[u8], data: &mut usize) {
                 i += 3;
             }
             0xC0 | 0xD0 => i += 2, // program change / channel pressure: unused
-            0xE0 => i += 3,         // pitch bend: later
+            0xE0 => {
+                // pitch bend: 14-bit value, LSB then MSB (8192 = centered)
+                if i + 2 >= bytes.len() { break; }
+                let value = (bytes[i + 1] as u16) | ((bytes[i + 2] as u16) << 7);
+                unsafe { ft2_midi_pitch_bend(chan, value as c_int, dev); }
+                i += 3;
+            }
             _ => i += 1,            // system messages (sysex, timing clock): skip
         }
     }
@@ -449,6 +459,23 @@ fn set_midi_record_velocity(on: bool) {
 #[tauri::command]
 fn set_midi_record(on: bool) {
     unsafe { ft2_midi_set_record(on); }
+}
+
+/// Compile-time app version (Cargo.toml, kept in sync with tauri.conf.json by
+/// the release flow). The UI compares it against the latest GitHub release to
+/// decide whether to show the "new release" popup.
+#[tauri::command]
+fn get_app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+/// Open a URL in the system's default browser (used by the update alert).
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("Only http(s) URLs can be opened".to_string());
+    }
+    open::that(url).map_err(|e| format!("Failed to open URL: {e}"))
 }
 
 // --- Tauri Commands ---
@@ -1225,6 +1252,8 @@ pub fn run() {
             set_midi_instrument,
             set_midi_record_velocity,
             set_midi_record,
+            get_app_version,
+            open_url,
             list_directory,
             create_directory,
             delete_entry,
@@ -1382,6 +1411,79 @@ mod tests {
         unsafe {
             ft2_midi_note_off(0, 60, 0);
             ft2_midi_set_record(false);
+            ft2_midi_set_enabled(false);
+            ft2_api_stop();
+        }
+    }
+
+    #[test]
+    fn test_midi_pitch_bend_offsets_period() {
+        let _engine = lock_engine();
+        unsafe { ft2_api_init(48000); }
+        set_song_length(1);
+        // playTone() only triggers a voice when the instrument's sample has
+        // data, so give instrument 1 a real (silent) 8-bit sample first.
+        assert_eq!(unsafe { ft2_api_ensure_instrument(1) }, 1);
+        let mut hdr = Ft2SampleInfo::default();
+        hdr.length = 2048;
+        let sample_data = vec![0x80u8; 2048]; // 8-bit unsigned silence
+        assert_eq!(
+            unsafe { ft2_api_set_sample_data(1, 0, &hdr, sample_data.as_ptr(), sample_data.len() as c_int) },
+            0
+        );
+        unsafe {
+            ft2_midi_set_enabled(true);
+            // Two devices of 8 voices each: dev 0 pool = channels 8..15,
+            // dev 1 pool = channels 16..23 (module owns 0..7).
+            let polys = [8i32, 8];
+            ft2_midi_set_polyphony_table(polys.as_ptr(), 2);
+        }
+        unsafe { ft2_api_play(); }
+
+        // Middle C -> FT2 note 49, on dev 0's channel.
+        unsafe { ft2_midi_note_on(0, 60, 127, 0); }
+        const CH0: c_int = 8;
+        const CH1: c_int = 16;
+        let p_center = unsafe { ft2_api_get_channel_period(CH0) };
+        assert!(p_center > 0, "expected a base period for the MIDI voice");
+
+        // Wheel fully up: +2 semitones -> period scales by 2^(-2/12) (~0.891).
+        unsafe { ft2_midi_pitch_bend(0, 16383, 0); }
+        let expected_up = (p_center as f64 * (2.0f64).powf(-2.0 / 12.0)).round() as i32;
+        let p_up = unsafe { ft2_api_get_channel_period(CH0) };
+        assert!((p_up - expected_up).abs() <= 2, "bend up: got {p_up}, expected ~{expected_up}");
+
+        // Wheel fully down: -2 semitones -> period scales by 2^(+2/12) (~1.122).
+        unsafe { ft2_midi_pitch_bend(0, 0, 0); }
+        let expected_down = (p_center as f64 * (2.0f64).powf(2.0 / 12.0)).round() as i32;
+        let p_down = unsafe { ft2_api_get_channel_period(CH0) };
+        assert!((p_down - expected_down).abs() <= 2, "bend down: got {p_down}, expected ~{expected_down}");
+
+        // Back to center: exact base period again.
+        unsafe { ft2_midi_pitch_bend(0, 8192, 0); }
+        assert_eq!(unsafe { ft2_api_get_channel_period(CH0) }, p_center);
+
+        // Bend is per device: dev 1's voice must not move.
+        unsafe { ft2_midi_note_on(0, 60, 127, 1); }
+        let p1_center = unsafe { ft2_api_get_channel_period(CH1) };
+        assert!(p1_center > 0);
+        unsafe { ft2_midi_pitch_bend(0, 16383, 0); }
+        assert_eq!(unsafe { ft2_api_get_channel_period(CH1) }, p1_center, "dev 1 voice must be unaffected by dev 0's wheel");
+        assert!(unsafe { ft2_api_get_channel_period(CH0) } < p_center);
+
+        // A note triggered while the wheel is bent starts out bent.
+        unsafe { ft2_midi_pitch_bend(0, 8192, 0); }
+        unsafe { ft2_midi_note_on(0, 60, 127, 0); } // retrigger: reuses CH0
+        assert_eq!(unsafe { ft2_api_get_channel_period(CH0) }, p_center);
+        unsafe { ft2_midi_pitch_bend(0, 16383, 0); }
+        unsafe { ft2_midi_note_on(0, 60, 127, 0); }
+        let p_retrigger = unsafe { ft2_api_get_channel_period(CH0) };
+        assert!((p_retrigger - expected_up).abs() <= 2, "retrigger while bent: got {p_retrigger}, expected ~{expected_up}");
+
+        unsafe {
+            ft2_midi_pitch_bend(0, 8192, 0);
+            ft2_midi_note_off(0, 60, 0);
+            ft2_midi_note_off(0, 60, 1);
             ft2_midi_set_enabled(false);
             ft2_api_stop();
         }

@@ -107,6 +107,7 @@ int ft2_api_normalize_sample(int instNum, int smpNum);
 void ft2_api_trigger_note(int ch, uint8_t note, uint8_t instr, uint8_t vol);
 void ft2_api_note_off(int ch);
 int32_t ft2_api_get_sample_position(int ch);
+int32_t ft2_api_get_channel_period(int ch); // finalPeriod of engine channel (tests/debug)
 
 // Channel Mute API
 void ft2_api_set_channel_mute(int ch, bool mute);
