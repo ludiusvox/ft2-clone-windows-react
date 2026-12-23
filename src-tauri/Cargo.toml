@@ -1,6 +1,6 @@
 [package]
 name = "vox-tracker-on-ft2"
-version = "0.1.0"
+version = "0.1.1"
 description = "Fasttracker II Clone"
 authors = ["you"]
 edition = "2021"

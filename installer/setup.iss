@@ -3,7 +3,7 @@
 ; Output: installer\output\VoxTrackerOnFT2-Setup-<version>.exe
 
 #define MyAppName "Vox Tracker on FT2"
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "0.1.1"
 #define MyAppPublisher "Aaron Linder (LudiusVox)"
 #define MyAppExeName "vox-tracker-on-ft2.exe"
 [Setup]

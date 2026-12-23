@@ -1,6 +1,6 @@
 {
   "productName": "vox_tracker_on_ft2",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "identifier": "com.voxtracker.ft2",
   "build": {
     "beforeDevCommand": "npm run dev",
