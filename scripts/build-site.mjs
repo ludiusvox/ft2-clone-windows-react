@@ -17,6 +17,8 @@ const body = marked.parse(readme, { gfm: true });
 fs.mkdirSync(docs, { recursive: true });
 // The README references ./ai_studio_code.svg — keep it resolvable from docs/.
 fs.copyFileSync(path.join(root, 'ai_studio_code.svg'), path.join(docs, 'ai_studio_code.svg'));
+// The README references ./screenshot.png — keep it resolvable from docs/.
+fs.copyFileSync(path.join(root, 'screenshot.png'), path.join(docs, 'screenshot.png'));
 
 const html = `<!DOCTYPE html>
 <html lang="en">

@@ -6,6 +6,12 @@
 
 A modern reimagining of the classic 1996 DOS music tracker **FastTracker II**, combining a bit-exact C replayer engine with a fast, modern React & Tauri v2 interface.
 
+## 📸 Screenshot
+
+<p align="center">
+  <img src="./screenshot.png" alt="Vox Tracker on FT2 — main dashboard" width="900" />
+</p>
+
 ## ⬇️ Download (Windows)
 
 * **Installer**: grab the latest `VoxTrackerOnFT2-Setup-*.exe` from [GitHub Releases](https://github.com/ludiusvox/ft2-clone-windows-react/releases/latest) — installs the app together with its SDL2 runtime DLL (per-user, no admin required), with Start-menu/Desktop shortcuts and an option to launch immediately.
